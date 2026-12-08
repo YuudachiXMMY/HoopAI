@@ -1,0 +1,13 @@
+<!--
+  scripts/labelstudio_config.xml
+  Label Studio labeling interface for HoopAI. Class names and order must match
+  data/basketball_dataset/hoopai.yaml (basketball = 0, hoop = 1), or the YOLO
+  export will swap ball and hoop - see CLAUDE.md pitfall 1.
+-->
+<View>
+  <Image name="image" value="$image" zoom="true" zoomControl="true" rotateControl="false"/>
+  <RectangleLabels name="label" toName="image">
+    <Label value="basketball" background="#F97316" hotkey="1"/>
+    <Label value="hoop" background="#2563EB" hotkey="2"/>
+  </RectangleLabels>
+</View>
