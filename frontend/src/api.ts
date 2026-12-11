@@ -1,0 +1,200 @@
+import axios from "axios"
+import type { JobResult } from "./types"
+
+const apiBaseUrl =
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.DEV ? "/hoopai-api" : "https://hoopai.ithacateens.com")
+
+export const api = axios.create({ baseURL: apiBaseUrl })
+
+const TOKEN_KEY = "token"
+
+export function getAuthToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY)
+}
+
+export function clearAuthToken() {
+  localStorage.removeItem(TOKEN_KEY)
+}
+
+// Every request goes through this instance, so attaching the header here
+// (rather than per call-site, as upload was the only one doing before) means
+// a request can never go out missing it just because a call-site forgot.
+api.interceptors.request.use((config) => {
+  const token = getAuthToken()
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`
+  }
+  return config
+})
+
+// A 401 means this token is dead (expired, revoked, secret rotated) no
+// matter which call site hit it — useJobs' polling, an upload, anything.
+// Clearing it and broadcasting here, once, means every call site's own
+// catch block can stay a plain error-display concern instead of each
+// needing its own "and also check for 401" branch.
+export const UNAUTHORIZED_EVENT = "hoopai:unauthorized"
+
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (axios.isAxiosError(error) && error.response?.status === 401) {
+      clearAuthToken()
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+    }
+    return Promise.reject(error)
+  },
+)
+
+type AuthResponse = {
+  access_token?: string
+  token?: string
+}
+
+type ApiErrorData = {
+  detail?: string | Array<{ msg?: string }>
+  message?: string
+}
+
+function getRequestUrl(baseURL?: string, path?: string) {
+  if (!baseURL && !path) return ""
+
+  try {
+    return new URL(path ?? "", baseURL).toString()
+  } catch {
+    return `${baseURL ?? ""}${path ?? ""}`
+  }
+}
+
+export function storeAuthToken(data: AuthResponse) {
+  const token = data.access_token ?? data.token
+
+  if (!token) {
+    throw new Error("The server did not return an authentication token.")
+  }
+
+  localStorage.setItem(TOKEN_KEY, token)
+}
+
+export function isApiStatus(error: unknown, status: number) {
+  return axios.isAxiosError(error) && error.response?.status === status
+}
+
+export function getApiError(error: unknown, fallback: string) {
+  if (axios.isAxiosError<ApiErrorData>(error)) {
+    const detail = error.response?.data?.detail
+    const requestUrl = getRequestUrl(error.config?.baseURL, error.config?.url)
+    const withRequestUrl = (message: string) =>
+      requestUrl ? `${message} Request URL: ${requestUrl}` : message
+
+    if (typeof detail === "string") return withRequestUrl(detail)
+    if (Array.isArray(detail)) {
+      const messages = detail
+        .map((item) => item.msg)
+        .filter((message): message is string => Boolean(message))
+      if (messages.length) return withRequestUrl(messages.join(" "))
+    }
+    if (error.response?.data?.message) {
+      return withRequestUrl(error.response.data.message)
+    }
+    if (!error.response) {
+      const message = error.code
+        ? `${error.message} (${error.code})`
+        : error.message
+      return withRequestUrl(message)
+    }
+
+    return withRequestUrl(fallback)
+  }
+
+  if (error instanceof Error && error.message) return error.message
+  return fallback
+}
+
+// Reads the `email`/`exp` claims out of a JWT for display and expiry checks
+// ONLY. This does not verify the signature (the browser has no SECRET_KEY to
+// verify it with) — it is not a trust boundary. Every request is still
+// authorized server-side by backend.security.decode_token on each call; a
+// forged payload here would just show the wrong email, not grant anything.
+function decodeJwtPayload(token: string): { email?: string; exp?: number } | null {
+  const segment = token.split(".")[1]
+  if (!segment) return null
+  try {
+    const normalized = segment.replace(/-/g, "+").replace(/_/g, "/")
+    return JSON.parse(atob(normalized))
+  } catch {
+    return null
+  }
+}
+
+export function getAuthUserEmail(): string | null {
+  const token = getAuthToken()
+  if (!token) return null
+  return decodeJwtPayload(token)?.email ?? null
+}
+
+// The backend stores no display name (users table is email + password_hash
+// only — see backend/routers/auth.py), so there is nothing to show but a
+// name derived from the one real, persisted field.
+export function displayNameFromEmail(email: string): string {
+  const local = email.split("@")[0] ?? email
+  const words = local
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((part) => part[0]!.toUpperCase() + part.slice(1))
+  return words.length ? words.join(" ") : email
+}
+
+export function isTokenExpired(token: string): boolean {
+  const payload = decodeJwtPayload(token)
+  if (!payload?.exp) return true
+  return Date.now() >= payload.exp * 1000
+}
+
+export async function uploadVideo(file: File): Promise<{ job_id: string; status: string }> {
+  const form = new FormData()
+  form.append("file", file)
+  const response = await api.post("/video/upload", form)
+  return response.data
+}
+
+export async function listJobs(): Promise<JobResult[]> {
+  const response = await api.get<JobResult[]>("/video/jobs")
+  return response.data
+}
+
+export async function getJobResult(jobId: string): Promise<JobResult> {
+  const response = await api.get<JobResult>(`/video/results/${jobId}`)
+  return response.data
+}
+
+async function fetchClipBlob(jobId: string, clipName: string): Promise<Blob> {
+  const response = await api.get(
+    `/video/results/${jobId}/clips/${encodeURIComponent(clipName)}`,
+    { responseType: "blob" },
+  )
+  return response.data
+}
+
+// `<video src>`/`<a href>` can't carry an Authorization header, and this API
+// authenticates with one instead of a cookie — so playback and download both
+// have to fetch the bytes through axios first and hand the player/anchor an
+// object URL instead of the real endpoint.
+export async function fetchClipObjectUrl(jobId: string, clipName: string): Promise<string> {
+  const blob = await fetchClipBlob(jobId, clipName)
+  return URL.createObjectURL(blob)
+}
+
+export async function downloadClip(jobId: string, clipName: string): Promise<void> {
+  const url = await fetchClipObjectUrl(jobId, clipName)
+  try {
+    const link = document.createElement("a")
+    link.href = url
+    link.download = clipName
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
