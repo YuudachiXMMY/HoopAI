@@ -186,3 +186,157 @@ def test_main_scans_events_and_exports_clip_without_video_or_weights(tmp_path, m
         "pre_roll": 1.5, "post_roll": 2.5,
     }
     assert (output_dir / "highlight_001.mp4").read_bytes() == b"test clip"
+
+
+def test_main_threads_a_non_default_min_downward_frames_to_the_detector(tmp_path, monkeypatch):
+    """`--min-downward-frames` must reach `ScoringEventDetector` as the value
+    actually passed, not merely coincide with its own default (2).
+
+    Two descending, hoop-overlapping ball frames are only enough to satisfy
+    `_is_moving_down()` when `min_downward_frames=1` — the default of 2 would
+    need a third frame this test never provides. A pass here is possible only
+    if `--min-downward-frames 1` was genuinely threaded through, not dropped
+    in favor of the constructor's own default.
+    """
+    import sys
+
+    import hoopal
+
+    input_video = tmp_path / "input.mp4"
+    input_video.touch()
+    output_dir = tmp_path / "requested-output"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "hoopal.py", "--input", str(input_video), "--output", str(output_dir),
+            "--sample", "1", "--min-downward-frames", "1",
+        ],
+    )
+    monkeypatch.setattr(
+        hoopal,
+        "get_video_info",
+        lambda path: {"frame_count": 2, "fps": 10.0, "duration_seconds": 0.2},
+    )
+    frames = [(index, index / 10, object()) for index in range(2)]
+    monkeypatch.setattr(hoopal, "extract_frames", lambda path, sample_every_n: iter(frames))
+
+    detections = iter(
+        {"ball": {"center": (50, y), "confidence": 0.9}, "hoop": {"box": [40, 40, 60, 60]}}
+        for y in (40, 50)
+    )
+    monkeypatch.setattr(
+        hoopal,
+        "BasketDetector",
+        lambda *, model_path, confidence: type("_", (), {"detect": staticmethod(lambda frame: next(detections))})(),
+    )
+    exported = {}
+
+    def fake_export(*, video_path, events, output_dir, pre_roll, post_roll):
+        exported.update(events=list(events))
+        Path(output_dir, "highlight_001.mp4").write_bytes(b"test clip")
+
+    monkeypatch.setattr(hoopal, "export_clips", fake_export)
+
+    hoopal.main()
+
+    assert len(exported["events"]) == 1
+    assert exported["events"][0].frame_index == 1
+
+
+def test_main_warns_when_sample_and_min_downward_frames_are_inconsistent(tmp_path, monkeypatch, capsys):
+    """Raising --sample without lowering --min-downward-frames to match is the
+    exact combination that caused this pipeline to miss real baskets before —
+    nothing validates the pairing, so the CLI must at least surface it."""
+    import sys
+
+    import hoopal
+
+    input_video = tmp_path / "input.mp4"
+    input_video.touch()
+    output_dir = tmp_path / "requested-output"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "hoopal.py", "--input", str(input_video), "--output", str(output_dir),
+            "--sample", "3", "--min-downward-frames", "2",
+        ],
+    )
+    monkeypatch.setattr(
+        hoopal,
+        "get_video_info",
+        lambda path: {"frame_count": 0, "fps": 10.0, "duration_seconds": 0.0},
+    )
+    monkeypatch.setattr(hoopal, "extract_frames", lambda path, sample_every_n: iter([]))
+    monkeypatch.setattr(hoopal, "BasketDetector", lambda *, model_path, confidence: object())
+    monkeypatch.setattr(hoopal, "export_clips", lambda **kwargs: [])
+
+    hoopal.main()
+
+    assert "Warning" in capsys.readouterr().out
+
+
+def test_main_does_not_warn_when_sample_is_raised_and_min_downward_frames_is_lowered_to_match(
+    tmp_path, monkeypatch, capsys
+):
+    """The inverse of the warning case: --min-downward-frames *was* lowered to
+    compensate for a raised --sample, so this is the corrected, safe pairing
+    and must not be flagged."""
+    import sys
+
+    import hoopal
+
+    input_video = tmp_path / "input.mp4"
+    input_video.touch()
+    output_dir = tmp_path / "requested-output"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "hoopal.py", "--input", str(input_video), "--output", str(output_dir),
+            "--sample", "3", "--min-downward-frames", "1",
+        ],
+    )
+    monkeypatch.setattr(
+        hoopal,
+        "get_video_info",
+        lambda path: {"frame_count": 0, "fps": 10.0, "duration_seconds": 0.0},
+    )
+    monkeypatch.setattr(hoopal, "extract_frames", lambda path, sample_every_n: iter([]))
+    monkeypatch.setattr(hoopal, "BasketDetector", lambda *, model_path, confidence: object())
+    monkeypatch.setattr(hoopal, "export_clips", lambda **kwargs: [])
+
+    hoopal.main()
+
+    assert "Warning" not in capsys.readouterr().out
+
+
+def test_main_does_not_warn_when_sample_and_min_downward_frames_are_consistent(tmp_path, monkeypatch, capsys):
+    import sys
+
+    import hoopal
+
+    input_video = tmp_path / "input.mp4"
+    input_video.touch()
+    output_dir = tmp_path / "requested-output"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "hoopal.py", "--input", str(input_video), "--output", str(output_dir),
+            "--sample", "1", "--min-downward-frames", "2",
+        ],
+    )
+    monkeypatch.setattr(
+        hoopal,
+        "get_video_info",
+        lambda path: {"frame_count": 0, "fps": 10.0, "duration_seconds": 0.0},
+    )
+    monkeypatch.setattr(hoopal, "extract_frames", lambda path, sample_every_n: iter([]))
+    monkeypatch.setattr(hoopal, "BasketDetector", lambda *, model_path, confidence: object())
+    monkeypatch.setattr(hoopal, "export_clips", lambda **kwargs: [])
+
+    hoopal.main()
+
+    assert "Warning" not in capsys.readouterr().out

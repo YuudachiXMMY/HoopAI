@@ -47,6 +47,20 @@ def main():
     print(f"Sample:     every {args.sample} frame(s)")
     print(f"Min down:   {args.min_downward_frames} frame(s)\n")
 
+    if args.sample > 1 and args.min_downward_frames >= 2:
+        # _is_moving_down() needs min_downward_frames *sampled* frames to show
+        # descent. Raising --sample thins how many sampled frames fall inside
+        # the brief ball-in-hoop-frame window, so a min_downward_frames that
+        # was never lowered to compensate is the exact combination that
+        # caused this pipeline to miss real baskets before (see git history).
+        # Not fatal — just surfacing it, since nothing else checks this.
+        print(
+            f"  Warning: --sample {args.sample} with --min-downward-frames "
+            f"{args.min_downward_frames} may miss real baskets — raising "
+            f"--sample without lowering --min-downward-frames to match "
+            f"thins the descending-frame window this setting counts over.\n"
+        )
+
     info = get_video_info(str(video_path))
     # `duration_seconds`, not `duration`. get_video_info has never returned the
     # latter, so this line raised KeyError on every single run — before any

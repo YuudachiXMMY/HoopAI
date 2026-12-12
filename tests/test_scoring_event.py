@@ -1,5 +1,7 @@
 """Behavioral regression tests for scoring-event detection."""
 
+import pytest
+
 from events.scoring_event import ScoringEventDetector
 
 
@@ -60,6 +62,26 @@ def test_cooldown_boundary_allows_event_at_exact_limit():
     assert result is not None
     assert result.timestamp_seconds == 3.0
     assert len(detector.events) == 1
+
+
+@pytest.mark.parametrize("bad_value", [0, -1, -5])
+def test_non_positive_min_downward_frames_is_rejected(bad_value):
+    """`min_downward_frames <= 0` would make `_is_moving_down` return True
+    unconditionally (every ball/hoop overlap counted as a basket), so this
+    must be rejected up front rather than left to produce that silently —
+    the same reasoning `extract_frames` applies to `sample_every_n < 1`.
+    """
+    with pytest.raises(ValueError, match="min_downward_frames must be >= 1"):
+        ScoringEventDetector(min_downward_frames=bad_value)
+
+
+@pytest.mark.parametrize("bad_value", [30, 31, 100])
+def test_min_downward_frames_at_or_above_the_history_window_is_rejected(bad_value):
+    """At or above the rolling history's maxlen (30), `len(centers)` can never
+    reach `min_downward_frames + 1`, so `_is_moving_down()` would always
+    return False — a silent zero-baskets run regardless of real input."""
+    with pytest.raises(ValueError, match="min_downward_frames must be < 30"):
+        ScoringEventDetector(min_downward_frames=bad_value)
 
 
 def test_cooldown_suppresses_prior_frames_until_exact_boundary():

@@ -14,6 +14,10 @@ Point = Tuple[int, int]
 # ball_center is None on frames where no ball was detected.
 HistoryEntry = Tuple[int, float, Optional[Point], float]
 
+# `ScoringEventDetector._history`'s rolling window size. `min_downward_frames`
+# must stay below it — see the bound check in `ScoringEventDetector.__init__`.
+_HISTORY_MAXLEN = 30
+
 
 @dataclass
 class ScoringEvent:
@@ -40,9 +44,27 @@ class ScoringEventDetector:
         cooldown_seconds: float = 3.0,
         min_downward_frames: int = 3,
     ):
+        if min_downward_frames < 1:
+            # At 0, `len(centers) < min_downward_frames + 1` and
+            # `downward >= min_downward_frames` are both trivially satisfied by
+            # a single ball frame, so _is_moving_down() returns True
+            # unconditionally — every ball/hoop overlap would count as a
+            # basket. Negative values make the first guard impossible to
+            # trigger at all. Checked up front rather than left to produce
+            # that silently, mirroring extract_frames' sample_every_n < 1 check.
+            raise ValueError(f"min_downward_frames must be >= 1, got {min_downward_frames}")
+        if min_downward_frames >= _HISTORY_MAXLEN:
+            # `centers` is drawn from `_history`, capped at _HISTORY_MAXLEN —
+            # `len(centers) < min_downward_frames + 1` could then never be
+            # False, so _is_moving_down() would always return False and the
+            # pipeline would silently detect zero baskets regardless of input.
+            raise ValueError(
+                f"min_downward_frames must be < {_HISTORY_MAXLEN} (the rolling "
+                f"history size), got {min_downward_frames}"
+            )
         self.cooldown_seconds = cooldown_seconds
         self.min_downward_frames = min_downward_frames
-        self._history: Deque[HistoryEntry] = deque(maxlen=30)
+        self._history: Deque[HistoryEntry] = deque(maxlen=_HISTORY_MAXLEN)
         self._last_event_ts: float = -999.0
         self.events: List[ScoringEvent] = []
 
