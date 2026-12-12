@@ -16,6 +16,17 @@ def main():
     parser.add_argument("--post", type=float, default=2.0, help="Seconds after basket to include (default: 2.0)")
     parser.add_argument("--sample", type=int, default=1, help="Sample every N frames (default: 1)")
     parser.add_argument("--confidence", type=float, default=0.35, help="Detection confidence threshold (default: 0.35)")
+    parser.add_argument(
+        "--min-downward-frames",
+        type=int,
+        default=2,
+        help=(
+            "Consecutive descending sampled frames required before a ball/hoop "
+            "overlap counts as a basket (default: 2). Coupled to --sample: "
+            "raising --sample thins out the frames this counts over, so lower "
+            "this to match or baskets get missed."
+        ),
+    )
     parser.add_argument("--model", default="data/models/basketball.pt", help="Path to YOLO model weights")
     args = parser.parse_args()
 
@@ -33,7 +44,8 @@ def main():
     print(f"Model:      {args.model}")
     print(f"Confidence: {args.confidence}")
     print(f"Pre/Post:   {args.pre}s / {args.post}s")
-    print(f"Sample:     every {args.sample} frame(s)\n")
+    print(f"Sample:     every {args.sample} frame(s)")
+    print(f"Min down:   {args.min_downward_frames} frame(s)\n")
 
     info = get_video_info(str(video_path))
     # `duration_seconds`, not `duration`. get_video_info has never returned the
@@ -46,7 +58,7 @@ def main():
     )
 
     detector = BasketDetector(model_path=args.model, confidence=args.confidence)
-    event_detector = ScoringEventDetector()
+    event_detector = ScoringEventDetector(min_downward_frames=args.min_downward_frames)
 
     basket_count = 0
     events = []

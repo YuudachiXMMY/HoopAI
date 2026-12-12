@@ -259,12 +259,26 @@ ALLOWED_VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".m4v", ".avi", ".mkv", ".
 # On a CPU-only host, running YOLO on every frame of a 90-minute game pins a
 # core for a very long time. Sampling every Nth frame trades a small chance of
 # missing a very short basket event for a proportional reduction in runtime.
-# A basket takes ~2–4 seconds; at 30 fps that is 60–120 frames. Sampling every
-# 3rd frame still checks 20–40 frames per basket — more than enough to catch it.
-# Set to 1 to disable sampling (every frame). On a GPU host, 1 is fine; on the
-# shared VPS, 3 is a reasonable default that keeps single-job time under 10 min
-# for a typical varsity game.
-FRAME_SAMPLE = _int("HOOPAI_FRAME_SAMPLE", 3)
+#
+# This used to default to 3, on the theory that a basket takes ~2-4 seconds —
+# 60-120 frames at 30fps — so sampling every 3rd frame still checks 20-40 of
+# them, more than enough to catch it. Measured against real uploads, that
+# theory undercounted: the ball is only in the same frame as the hoop for a
+# handful of frames around the rim, several of those are missed to begin with
+# (motion blur, net/defender occlusion), and sampling thinned that already
+# small window enough that real makes were going undetected end to end — not
+# a detector problem, a sampling-rate one. 1 (every frame) is the default now;
+# it costs roughly 3x the CPU time of the old default (see JOB_TIMEOUT_SECONDS
+# below), which is the trade this app makes to not silently miss real baskets.
+FRAME_SAMPLE = _int("HOOPAI_FRAME_SAMPLE", 1)
+
+# Consecutive descending *sampled* frames required before a ball/hoop overlap
+# is counted as a basket — see events/scoring_event.py's `_is_moving_down`.
+# Coupled to FRAME_SAMPLE: raising FRAME_SAMPLE thins out the frames this
+# counts over, so this must come down to match or real baskets get missed (the
+# same failure mode FRAME_SAMPLE above describes). 2 is the lowest value that
+# still requires an actual downward trend rather than a single lucky frame.
+MIN_DOWNWARD_FRAMES = _int("HOOPAI_MIN_DOWNWARD_FRAMES", 2)
 
 # -- Job queue ----------------------------------------------------------------
 # This is the setting that protects the host rather than the app. The pipeline
@@ -278,7 +292,12 @@ FRAME_SAMPLE = _int("HOOPAI_FRAME_SAMPLE", 3)
 # student who is refused can retry; a host that has fallen over cannot.
 JOB_WORKERS = _int("HOOPAI_JOB_WORKERS", 1)
 JOB_QUEUE_SIZE = _int("HOOPAI_JOB_QUEUE_SIZE", 8)
-JOB_TIMEOUT_SECONDS = _int("HOOPAI_JOB_TIMEOUT_SECONDS", 1800)
+
+# 1800s was sized against FRAME_SAMPLE's old default of 3. Now that FRAME_SAMPLE
+# defaults to 1, a single job runs roughly 3x longer for the same video, so the
+# old ceiling would start timing out jobs that used to finish comfortably
+# inside it. Raised to match rather than left to fail real, slower jobs.
+JOB_TIMEOUT_SECONDS = _int("HOOPAI_JOB_TIMEOUT_SECONDS", 3600)
 
 # -- Auth throttling ----------------------------------------------------------
 # Not a substitute for a real rate limiter at the edge (see the note in
