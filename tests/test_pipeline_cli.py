@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HOOPAL = REPO_ROOT / "hoopal.py"
 
@@ -113,3 +114,75 @@ def test_the_cli_parses_and_defines_main():
     assert any(
         isinstance(node, ast.FunctionDef) and node.name == "main" for node in ast.walk(tree)
     ), "hoopal.py no longer defines main()"
+
+
+def test_main_scans_events_and_exports_clip_without_video_or_weights(tmp_path, monkeypatch):
+    """Exercise the orchestration seam with a fake input and all costly I/O mocked."""
+    import sys
+
+    import hoopal
+
+    input_video = tmp_path / "input.mp4"
+    input_video.touch()
+    output_dir = tmp_path / "requested-output"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "hoopal.py", "--input", str(input_video), "--output", str(output_dir),
+            "--pre", "1.5", "--post", "2.5", "--sample", "1",
+            "--confidence", "0.6", "--model", "unused.pt",
+        ],
+    )
+    monkeypatch.setattr(
+        hoopal,
+        "get_video_info",
+        lambda path: {"frame_count": 4, "fps": 10.0, "duration_seconds": 0.4},
+    )
+    frames = [
+        (index, index / 10, object())
+        for index in range(4)
+    ]
+    monkeypatch.setattr(hoopal, "extract_frames", lambda path, sample_every_n: iter(frames))
+
+    detections = iter(
+        {"ball": {"center": (50, y), "confidence": 0.9}, "hoop": {"box": [40, 40, 60, 60]}}
+        for y in (10, 20, 30, 50)
+    )
+
+    detector_instances = []
+
+    class FakeDetector:
+        def __init__(self, *, model_path, confidence):
+            self.config = (model_path, confidence)
+            detector_instances.append(self)
+
+        def detect(self, frame):
+            return next(detections)
+
+    monkeypatch.setattr(hoopal, "BasketDetector", FakeDetector)
+    exported = {}
+
+    def fake_export(*, video_path, events, output_dir, pre_roll, post_roll):
+        exported.update(
+            video_path=video_path,
+            events=list(events),
+            output_dir=output_dir,
+            pre_roll=pre_roll,
+            post_roll=post_roll,
+        )
+        Path(output_dir, "highlight_001.mp4").write_bytes(b"test clip")
+
+    monkeypatch.setattr(hoopal, "export_clips", fake_export)
+
+    hoopal.main()
+
+    assert detector_instances[0].config == ("unused.pt", 0.6)
+    assert len(exported["events"]) == 1
+    event = exported["events"][0]
+    assert (event.frame_index, event.timestamp_seconds, event.ball_center) == (3, 0.3, (50, 50))
+    assert exported == {
+        "video_path": str(input_video), "events": [event], "output_dir": str(output_dir),
+        "pre_roll": 1.5, "post_roll": 2.5,
+    }
+    assert (output_dir / "highlight_001.mp4").read_bytes() == b"test clip"
