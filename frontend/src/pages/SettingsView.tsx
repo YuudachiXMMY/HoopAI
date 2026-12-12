@@ -1,6 +1,6 @@
 import { displayNameFromEmail } from "../api"
 import type { AccountSection } from "../components/AccountMenu"
-import { ProfileAvatar } from "../components/AccountMenu"
+import { ProfileAvatar, initialsFromName } from "../components/AccountMenu"
 import { ComingSoonBadge } from "../components/ComingSoon"
 import { Icon } from "../icons"
 import type { IconName } from "../icons"
@@ -81,7 +81,7 @@ export function SettingsView({
               </div>
               <div className="photo-editor">
                 <div className="profile-photo">
-                  <span>{name.split(" ").map((part) => part[0]).join("").slice(0, 2)}</span>
+                  <span>{initialsFromName(name)}</span>
                 </div>
                 <div>
                   <strong>Profile photo</strong>
@@ -113,7 +113,7 @@ export function SettingsView({
               <p className="eyebrow accent">PROFILE PREVIEW</p>
               <div className="public-profile-cover">
                 <div className="profile-photo">
-                  <span>{name.split(" ").map((part) => part[0]).join("").slice(0, 2)}</span>
+                  <span>{initialsFromName(name)}</span>
                 </div>
               </div>
               <h2>{name}</h2>

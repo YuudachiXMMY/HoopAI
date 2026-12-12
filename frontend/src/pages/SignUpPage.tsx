@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { api, getApiError } from "../api"
+import { AuthLayout } from "../components/AuthLayout"
 import { Icon } from "../icons"
 
 function CheckEmailPage({
@@ -14,24 +15,7 @@ function CheckEmailPage({
   onTryAgain: () => void
 }) {
   return (
-    <main className="signup-page">
-      <div className="signup-glow signup-glow-orange" />
-      <div className="signup-glow signup-glow-cyan" />
-      <div className="signup-court-lines" aria-hidden="true">
-        <span />
-        <span />
-      </div>
-
-      <button className="signup-logo" type="button" onClick={onBack} aria-label="Back to HoopAI home">
-        <span className="signup-ball">
-          <i />
-          <i />
-        </span>
-        <span className="signup-logo-name">
-          Hoop<span>AI</span>
-        </span>
-      </button>
-
+    <AuthLayout onBack={onBack}>
       <section className="signup-card email-check-card" aria-labelledby="check-email-title">
         <div className="signup-card-accent" />
         <div className="signup-heading">
@@ -52,9 +36,7 @@ function CheckEmailPage({
           .
         </p>
       </section>
-
-      <p className="signup-footer">AI-POWERED BASKETBALL HIGHLIGHTS</p>
-    </main>
+    </AuthLayout>
   )
 }
 
@@ -102,24 +84,15 @@ export function SignUpPage({ onBack, onLogin }: { onBack: () => void; onLogin: (
   }
 
   return (
-    <main className="signup-page">
-      <div className="signup-glow signup-glow-orange" />
-      <div className="signup-glow signup-glow-cyan" />
-      <div className="signup-court-lines" aria-hidden="true">
-        <span />
-        <span />
-      </div>
-
-      <button className="signup-logo" type="button" onClick={onBack} aria-label="Back to HoopAI home">
-        <span className="signup-ball">
-          <i />
-          <i />
-        </span>
-        <span className="signup-logo-name">
-          Hoop<span>AI</span>
-        </span>
-      </button>
-
+    <AuthLayout
+      onBack={onBack}
+      proof={
+        <div className="signup-proof" aria-hidden="true">
+          <span>93.4%</span>
+          <p>DETECTION ACCURACY</p>
+        </div>
+      }
+    >
       <section className="signup-card" aria-labelledby="signup-title">
         <div className="signup-card-accent" />
         <div className="signup-heading">
@@ -169,12 +142,6 @@ export function SignUpPage({ onBack, onLogin }: { onBack: () => void; onLogin: (
           <a href="#privacy">Privacy Policy</a>.
         </p>
       </section>
-
-      <div className="signup-proof" aria-hidden="true">
-        <span>93.4%</span>
-        <p>DETECTION ACCURACY</p>
-      </div>
-      <p className="signup-footer">AI-POWERED BASKETBALL HIGHLIGHTS</p>
-    </main>
+    </AuthLayout>
   )
 }

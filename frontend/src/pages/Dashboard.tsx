@@ -81,11 +81,17 @@ export function Dashboard({
     }
   }, [accountMenuOpen])
 
-  const openProfileSettings = (section: AccountSection) => {
+  // Shared by every account-menu destination: close the menu, switch the
+  // active panel, then scroll back to its top (deferred a tick so it runs
+  // after the panel swap has actually rendered).
+  const navigateToPanel = (label: string) => {
     setAccountMenuOpen(false)
-    setActiveNav(section === "profile" ? "Profile" : section === "security" ? "Security" : "Settings")
+    setActiveNav(label)
     window.setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 0)
   }
+
+  const openProfileSettings = (section: AccountSection) =>
+    navigateToPanel(section === "profile" ? "Profile" : section === "security" ? "Security" : "Settings")
 
   const logout = () => {
     setAccountMenuOpen(false)
@@ -93,17 +99,9 @@ export function Dashboard({
     onLogout()
   }
 
-  const switchPlans = () => {
-    setAccountMenuOpen(false)
-    setActiveNav("Plans")
-    window.setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 0)
-  }
+  const switchPlans = () => navigateToPanel("Plans")
 
-  const openSupport = () => {
-    setAccountMenuOpen(false)
-    setActiveNav("Support")
-    window.setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 0)
-  }
+  const openSupport = () => navigateToPanel("Support")
 
   const dismissOnboarding = () => {
     localStorage.setItem("hoopai-onboarding-complete", "true")

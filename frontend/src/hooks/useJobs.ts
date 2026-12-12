@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { getApiError, listJobs } from "../api"
 import type { JobResult } from "../types"
 
@@ -10,16 +10,25 @@ export function useJobs() {
   const [jobs, setJobs] = useState<JobResult[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const refresh = useCallback(async () => {
     try {
       const data = await listJobs()
+      if (!mountedRef.current) return
       setJobs(data)
       setError("")
     } catch (err) {
+      if (!mountedRef.current) return
       setError(getApiError(err, "Could not load your videos."))
     } finally {
-      setLoading(false)
+      if (mountedRef.current) setLoading(false)
     }
   }, [])
 

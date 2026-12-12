@@ -1,5 +1,7 @@
 import { useRef } from "react"
 import { displayNameFromEmail } from "../api"
+import { EmptyState } from "../components/EmptyState"
+import { FootageThumbCell } from "../components/FootageThumbCell"
 import { JobStatusPill } from "../components/JobStatusPill"
 import { Icon } from "../icons"
 import type { JobResult } from "../types"
@@ -151,23 +153,11 @@ export function OverviewView({
           </div>
           {loading && <div className="table-row">Loading&hellip;</div>}
           {!loading && jobs.length === 0 && (
-            <div className="empty-state">
-              <Icon name="film" />
-              <strong>No games yet</strong>
-              <span>Upload a game above to find its baskets.</span>
-            </div>
+            <EmptyState icon="film" title="No games yet" description="Upload a game above to find its baskets." />
           )}
           {jobs.slice(0, 5).map((job, index) => (
             <div className="table-row" key={job.job_id}>
-              <div className="file-cell">
-                <div className={`thumb thumb-${(index % 3) + 1}`}>
-                  <Icon name="play" size={15} />
-                </div>
-                <div>
-                  <strong>{job.job_id.slice(0, 8)}</strong>
-                  <small>Job ID</small>
-                </div>
-              </div>
+              <FootageThumbCell index={index} label={job.job_id.slice(0, 8)} />
               <strong className="job-clips" data-label="Baskets">
                 {job.status === "done" ? job.basket_count : "—"}
               </strong>

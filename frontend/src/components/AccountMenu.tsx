@@ -3,14 +3,17 @@ import { Icon } from "../icons"
 
 export type AccountSection = "settings" | "profile" | "security"
 
-export function ProfileAvatar({ email }: { email: string }) {
-  const initials = displayNameFromEmail(email)
+export function initialsFromName(name: string): string {
+  return name
     .split(" ")
     .map((part) => part[0])
     .join("")
     .slice(0, 2)
     .toUpperCase()
-  return <div className="avatar">{initials}</div>
+}
+
+export function ProfileAvatar({ email }: { email: string }) {
+  return <div className="avatar">{initialsFromName(displayNameFromEmail(email))}</div>
 }
 
 export function AccountMenu({

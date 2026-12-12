@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { api, getApiError, isApiStatus, storeAuthToken } from "../api"
+import { AuthLayout } from "../components/AuthLayout"
 import { Icon } from "../icons"
 
 export function LoginPage({
@@ -8,7 +9,7 @@ export function LoginPage({
   onSignUp,
 }: {
   onBack: () => void
-  onComplete: () => void
+  onComplete: (email: string) => void
   onSignUp: () => void
 }) {
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -22,12 +23,12 @@ export function LoginPage({
     const form = new FormData(event.currentTarget)
 
     try {
-      const response = await api.post("/auth/login", {
+      const response = await api.post<{ token: string; email: string }>("/auth/login", {
         email: String(form.get("email") ?? ""),
         password: String(form.get("password") ?? ""),
       })
       storeAuthToken(response.data)
-      onComplete()
+      onComplete(response.data.email)
     } catch (error) {
       setAuthError(
         isApiStatus(error, 403)
@@ -40,24 +41,15 @@ export function LoginPage({
   }
 
   return (
-    <main className="signup-page">
-      <div className="signup-glow signup-glow-orange" />
-      <div className="signup-glow signup-glow-cyan" />
-      <div className="signup-court-lines" aria-hidden="true">
-        <span />
-        <span />
-      </div>
-
-      <button className="signup-logo" type="button" onClick={onBack} aria-label="Back to HoopAI home">
-        <span className="signup-ball">
-          <i />
-          <i />
-        </span>
-        <span className="signup-logo-name">
-          Hoop<span>AI</span>
-        </span>
-      </button>
-
+    <AuthLayout
+      onBack={onBack}
+      proof={
+        <div className="signup-proof" aria-hidden="true">
+          <span>248</span>
+          <p>HIGHLIGHTS CREATED</p>
+        </div>
+      }
+    >
       <section className="signup-card login-card" aria-labelledby="login-title">
         <div className="signup-card-accent" />
         <div className="signup-heading">
@@ -101,12 +93,6 @@ export function LoginPage({
           </button>
         </p>
       </section>
-
-      <div className="signup-proof" aria-hidden="true">
-        <span>248</span>
-        <p>HIGHLIGHTS CREATED</p>
-      </div>
-      <p className="signup-footer">AI-POWERED BASKETBALL HIGHLIGHTS</p>
-    </main>
+    </AuthLayout>
   )
 }

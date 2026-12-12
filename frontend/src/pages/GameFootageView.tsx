@@ -1,4 +1,6 @@
 import { useState } from "react"
+import { EmptyState } from "../components/EmptyState"
+import { FootageThumbCell } from "../components/FootageThumbCell"
 import { JobStatusPill } from "../components/JobStatusPill"
 import { Icon } from "../icons"
 import type { JobResult } from "../types"
@@ -87,15 +89,7 @@ export function GameFootageView({
           {loading && <div className="table-row">Loading&hellip;</div>}
           {footage.map((job, index) => (
             <div className="table-row" key={job.job_id}>
-              <div className="file-cell">
-                <div className={`thumb thumb-${(index % 3) + 1}`}>
-                  <Icon name="play" size={15} />
-                </div>
-                <div>
-                  <strong>{job.job_id}</strong>
-                  <small>Job ID</small>
-                </div>
-              </div>
+              <FootageThumbCell index={index} label={job.job_id} />
               <strong className="job-events" data-label="Baskets">
                 {job.status === "done" ? job.basket_count : "—"}
               </strong>
@@ -107,11 +101,12 @@ export function GameFootageView({
             </div>
           ))}
           {!loading && !footage.length && (
-            <div className="footage-empty">
-              <Icon name="search" />
-              <strong>No footage found</strong>
-              <span>Try another job ID, or upload your first game.</span>
-            </div>
+            <EmptyState
+              className="footage-empty"
+              icon="search"
+              title="No footage found"
+              description="Try another job ID, or upload your first game."
+            />
           )}
         </div>
       </section>

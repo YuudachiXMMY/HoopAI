@@ -1,13 +1,21 @@
 import { useEffect, useState } from "react"
-import { UNAUTHORIZED_EVENT, clearAuthToken, getAuthToken, getAuthUserEmail, isTokenExpired, listJobs } from "./api"
+import { UNAUTHORIZED_EVENT, clearAuthToken, getAuthToken, getAuthUserEmail, isTokenExpired } from "./api"
 import { Dashboard } from "./pages/Dashboard"
 import { LoginPage } from "./pages/LoginPage"
 import { SignUpPage } from "./pages/SignUpPage"
 import { WelcomePage } from "./pages/WelcomePage"
 
-type View = "welcome" | "signup" | "login" | "dashboard"
+// A dashboard session always has a real email; every other view has none —
+// modeling it this way (rather than two independent fields) means
+// `email={email ?? ""}` typos or a missing-email dashboard render are
+// compile errors, not a silent blank name.
+type Session =
+  | { view: "welcome"; email: null }
+  | { view: "signup"; email: null }
+  | { view: "login"; email: null }
+  | { view: "dashboard"; email: string }
 
-function restoredSession(): { view: View; email: string | null } {
+function restoredSession(): Session {
   const token = getAuthToken()
   if (!token || isTokenExpired(token)) return { view: "welcome", email: null }
 
@@ -18,27 +26,22 @@ function restoredSession(): { view: View; email: string | null } {
 }
 
 export default function App() {
-  const [{ view, email }, setSession] = useState<{ view: View; email: string | null }>(restoredSession)
+  const [session, setSession] = useState<Session>(restoredSession)
 
   // Any 401, from any request anywhere in the app, clears the token and
   // fires this (see api.ts) — that's the one place a dead session sends the
   // user back to login, rather than every call site checking for it itself.
+  // (A locally-decoded `exp` only proves the browser's clock thinks the
+  // token is still valid; this listener is what reacts once the server
+  // actually rejects a token — e.g. via Dashboard's own first /video/jobs
+  // request on mount, so no separate verification request is needed here.)
   useEffect(() => {
     const onUnauthorized = () => setSession({ view: "login", email: null })
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
   }, [])
 
-  // A locally-decoded `exp` only proves the browser's clock thinks the token
-  // is still valid — the server can still reject it (secret rotated,
-  // account gone). One real request settles that instead of guessing; the
-  // listener above is what actually reacts if it comes back 401.
-  useEffect(() => {
-    if (view !== "dashboard") return
-    listJobs().catch(() => {})
-  }, [view])
-
-  if (view === "welcome") {
+  if (session.view === "welcome") {
     return (
       <WelcomePage
         onLogin={() => setSession({ view: "login", email: null })}
@@ -46,7 +49,7 @@ export default function App() {
       />
     )
   }
-  if (view === "signup") {
+  if (session.view === "signup") {
     return (
       <SignUpPage
         onBack={() => setSession({ view: "welcome", email: null })}
@@ -54,19 +57,19 @@ export default function App() {
       />
     )
   }
-  if (view === "login") {
+  if (session.view === "login") {
     return (
       <LoginPage
         onBack={() => setSession({ view: "welcome", email: null })}
         onSignUp={() => setSession({ view: "signup", email: null })}
-        onComplete={() => setSession({ view: "dashboard", email: getAuthUserEmail() })}
+        onComplete={(loggedInEmail) => setSession({ view: "dashboard", email: loggedInEmail })}
       />
     )
   }
 
   return (
     <Dashboard
-      email={email ?? ""}
+      email={session.email}
       onLogout={() => setSession({ view: "login", email: null })}
       onAddAccount={() => {
         clearAuthToken()

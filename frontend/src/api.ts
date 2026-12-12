@@ -46,9 +46,11 @@ api.interceptors.response.use(
   },
 )
 
+// Mirrors backend.routers.auth.TokenResponse exactly: both fields are
+// always present on a successful /auth/login or /auth/signup response.
 type AuthResponse = {
-  access_token?: string
-  token?: string
+  token: string
+  email: string
 }
 
 type ApiErrorData = {
@@ -67,19 +69,24 @@ function getRequestUrl(baseURL?: string, path?: string) {
 }
 
 export function storeAuthToken(data: AuthResponse) {
-  const token = data.access_token ?? data.token
-
-  if (!token) {
+  // `data` crossed a network boundary — the type above states the normal
+  // contract, but this guard is what actually enforces it against a server
+  // that (bug, version skew) didn't honor it.
+  if (!data.token) {
     throw new Error("The server did not return an authentication token.")
   }
 
-  localStorage.setItem(TOKEN_KEY, token)
+  localStorage.setItem(TOKEN_KEY, data.token)
 }
 
 export function isApiStatus(error: unknown, status: number) {
   return axios.isAxiosError(error) && error.response?.status === status
 }
 
+// Extracts a user-facing message from the various shapes an Axios error can
+// take: a FastAPI string `detail`, a 422 validation `detail` array, a plain
+// `message` field, or no response at all (network failure) — falling back
+// to `fallback` only once none of those apply.
 export function getApiError(error: unknown, fallback: string) {
   if (axios.isAxiosError<ApiErrorData>(error)) {
     const detail = error.response?.data?.detail
@@ -127,6 +134,8 @@ function decodeJwtPayload(token: string): { email?: string; exp?: number } | nul
   }
 }
 
+// Display/session-restore only — see decodeJwtPayload above for why this is
+// not a trust boundary.
 export function getAuthUserEmail(): string | null {
   const token = getAuthToken()
   if (!token) return null
@@ -145,6 +154,8 @@ export function displayNameFromEmail(email: string): string {
   return words.length ? words.join(" ") : email
 }
 
+// Local-clock check only — see decodeJwtPayload above for why this is not a
+// trust boundary; the server independently rejects an actually-dead token.
 export function isTokenExpired(token: string): boolean {
   const payload = decodeJwtPayload(token)
   if (!payload?.exp) return true

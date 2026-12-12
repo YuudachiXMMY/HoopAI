@@ -2,6 +2,7 @@ import { useState } from "react"
 import { downloadClip, getApiError } from "../api"
 import { ClipPlayer } from "../components/ClipPlayer"
 import { ComingSoonBadge } from "../components/ComingSoon"
+import { EmptyState } from "../components/EmptyState"
 import { Icon } from "../icons"
 import type { JobResult } from "../types"
 
@@ -50,11 +51,11 @@ export function HighlightsView({ jobs, loading }: { jobs: JobResult[]; loading: 
       {loading && <p>Loading&hellip;</p>}
 
       {!loading && clips.length === 0 && (
-        <div className="empty-state">
-          <Icon name="clips" />
-          <strong>No highlights yet</strong>
-          <span>Upload a game from Overview and check back once it finishes processing.</span>
-        </div>
+        <EmptyState
+          icon="clips"
+          title="No highlights yet"
+          description="Upload a game from Overview and check back once it finishes processing."
+        />
       )}
 
       <section className="highlight-grid">

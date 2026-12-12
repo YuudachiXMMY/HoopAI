@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { ComingSoonBadge } from "../components/ComingSoon"
+import { EmptyState } from "../components/EmptyState"
 import { Icon } from "../icons"
 
 const supportFaqs = [
@@ -88,11 +89,13 @@ export function SupportView({ email: _email }: { email: string }) {
               )
             })}
             {!filteredFaqs.length && (
-              <div className="faq-empty">
-                <Icon name="search" size={21} />
-                <strong>No matching answers</strong>
-                <span>Try another search term.</span>
-              </div>
+              <EmptyState
+                className="faq-empty"
+                icon="search"
+                iconSize={21}
+                title="No matching answers"
+                description="Try another search term."
+              />
             )}
           </div>
         </section>
