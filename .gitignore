@@ -111,6 +111,9 @@ data/**
 !.codex/prompts/**
 .claude/worktrees/
 
+# ---- Frontend (Node) ----
+node_modules/
+
 # ---- Backend runtime state ----
 # The API database was committed once (empty, but it is state, and in a
 # container it is state that an image rebuild silently resets). It now lives
