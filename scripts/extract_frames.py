@@ -100,12 +100,20 @@ def main() -> None:
     _require("ffprobe")
 
     total = 0
+    failed = []
     for video in args.videos:
         if not video.is_file():
             print(f"  Skipping {video}: not a file")
             continue
-        total += extract(video.expanduser(), args.out.expanduser(), args.fps)
+        try:
+            total += extract(video.expanduser(), args.out.expanduser(), args.fps)
+        except subprocess.CalledProcessError as exc:
+            print(f"  {video.name}: failed ({exc}), skipping")
+            failed.append(video.name)
+
     print(f"\n  Total: {total} frames")
+    if failed:
+        print(f"  Failed: {', '.join(failed)}")
 
 
 if __name__ == "__main__":
