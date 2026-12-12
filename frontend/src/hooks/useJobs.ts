@@ -13,6 +13,14 @@ export function useJobs() {
   const mountedRef = useRef(true)
 
   useEffect(() => {
+    // Set (not just initialized) on every mount: React's Strict Mode
+    // deliberately mounts, unmounts, and remounts each component once in
+    // dev, running this cleanup in between. Relying on the useRef(true)
+    // initializer alone left the ref stuck at false after that cycle — every
+    // refresh() from then on (including the real one after an upload) saw
+    // "unmounted" and silently dropped setJobs/setLoading, so the table sat
+    // on "Loading…" forever even though the API call had succeeded.
+    mountedRef.current = true
     return () => {
       mountedRef.current = false
     }
