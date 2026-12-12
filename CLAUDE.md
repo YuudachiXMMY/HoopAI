@@ -4,14 +4,19 @@ Basketball scoring detection and highlight-clip pipeline. Pure Python, offline b
 
 ## The single most important thing
 
-**The pipeline has no entry script.** `ingest/`, `detect/`, `events/` and `clips/` are libraries — no
-CLI and no `if __name__ == "__main__"` between them. Do not look for one. Running the pipeline requires
-hand-written wiring code; a usable snippet is in [README · Usage](README.md#usage).
+**`hoopal.py` at the repo root is the pipeline's entry point.** `ingest/`, `detect/`, `events/` and
+`clips/` are themselves still libraries with no CLI of their own — no `if __name__ == "__main__"`
+inside any of them — but `hoopal.py` already wires the four stages into a runnable `argparse` CLI
+(`python hoopal.py --input <video> --output <dir>`), so do not write that wiring by hand. It is also
+exactly what `backend/jobs.py::_run_pipeline` subprocesses to run a job, so it is the pipeline's one
+real entry point either way you reach it. See [README · Local pipeline CLI](README.md#local-pipeline-cli).
 
-Two things in the tree are not part of that and do run directly: `backend/` is a FastAPI service
-(`uvicorn backend.main:app`, deployed — see [STUDENT_GUIDE · Part 2](docs/STUDENT_GUIDE.md)), and
-`scripts/smoke_email.py` is a post-deploy check. **Most of the rest of this file describes the pipeline
-only and predates `backend/`; treat its claims as unverified for anything under `backend/`.**
+Three more things in the tree are not part of that and do run directly: `backend/` is a FastAPI service
+(`uvicorn backend.main:app`, deployed — see [STUDENT_GUIDE · Part 2](docs/STUDENT_GUIDE.md));
+`scripts/smoke_email.py` is a post-deploy check; and `frontend/` is a separate Vite + React + TypeScript
+app with its own `package.json` (`npm run dev` / `npm run build`). **Most of the rest of this file
+describes the pipeline only and predates `backend/` and `frontend/`; treat its claims as unverified for
+anything under either.**
 
 ## Code search
 
@@ -48,6 +53,9 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 brew install ffmpeg                    # clips/ invokes ffmpeg on the command line
 
+# Run the pipeline end to end (see "The single most important thing" above)
+python hoopal.py --input <video> --output <output_dir>
+
 # Resume training. You must pass data= explicitly: the checkpoint stores the training machine's
 # absolute path, which does not exist locally and gets discarded.
 yolo detect train resume=True \
@@ -56,6 +64,10 @@ yolo detect train resume=True \
 
 # Detection only, with annotated visual output and no scoring logic
 yolo detect predict model=data/models/basketball.pt source=<video> conf=0.35
+
+# Dataset prep utilities (sample frames for labeling, merge labeled batches)
+python scripts/extract_frames.py --help
+python scripts/build_dataset.py --help
 ```
 
 ## Pitfalls
@@ -121,18 +133,17 @@ No linter / formatter / pre-commit hook. The existing conventions:
 
 ## Testing
 
-`tests/` covers `backend/` — run it with `python -m pytest` from the repo root. `pytest` is not in
-either requirements file, so install it separately.
+`tests/` covers both `backend/` and the pipeline — run it with `python -m pytest` from the repo root.
+`pytest` is not in either requirements file, so install it separately. The suite is currently green
+(129 passed); a prior red baseline from commit `e3399c7` (login returning 403 for unverified accounts
+without updating the tests) was fixed by `fix(auth): mark local accounts verified when outbound email
+is disabled`.
 
-**The suite is currently red: 6 failures in `tests/test_auth_flow.py`.** They are not flaky and not
-yours. Commit `e3399c7` made `/auth/login` return 403 for an unverified account (`backend/routers/auth.py:187`)
-without updating the tests, which still assume signup is immediately followed by a successful login.
-Check against this baseline before assuming a change broke something.
-
-**The pipeline itself has no tests** — nothing covers `ingest/`, `detect/`, `events/` or `clips/`, so
-there is no regression protection when changing the scoring logic. Adding tests before touching
-`events/scoring_event.py` is recommended; it is pure standard library and can be driven directly with
-handcrafted dicts, making it the easiest thing to test.
+`events/scoring_event.py` (`_box_overlap`, `ScoringEventDetector`) is covered by
+`tests/test_scoring_event.py`, and `hoopal.py`'s `main()` end to end by `tests/test_pipeline_cli.py`.
+`ingest/frame_extractor.py`, `detect/basket_detector.py` and `clips/clip_exporter.py` still have no
+dedicated tests — the latter two need `cv2.VideoCapture`/`YOLO`/`subprocess.run` mocked to avoid
+depending on real weights, video and FFmpeg.
 
 ## Documentation sync
 

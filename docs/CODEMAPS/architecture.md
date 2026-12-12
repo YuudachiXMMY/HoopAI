@@ -44,14 +44,6 @@ them — the only link is a subprocess call and a file path convention.
   CLAUDE.md "Architecture"). Invoked both directly (`python hoopal.py ...`)
   and as a subprocess from `backend/jobs.py::_run_pipeline`.
 
-## Note: CLAUDE.md is stale on this point
-
-Root `CLAUDE.md` states "the pipeline has no entry script... running it
-requires hand-written wiring code." That is no longer true: `hoopal.py`
-(repo root, 91 lines) is a real `argparse` CLI entry point, and it is exactly
-what `backend/jobs.py` subprocesses. Treat `hoopal.py` as the pipeline's
-entry point going forward.
-
 ## External touchpoints
 
 - **ffmpeg** (CLI) — `clips/clip_exporter.py` shells out per clip.
