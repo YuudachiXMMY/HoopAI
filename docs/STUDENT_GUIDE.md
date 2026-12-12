@@ -62,12 +62,18 @@ You'll get back something like:
 ```
 
 **That `token` is how HoopAI knows it's you.** Copy it somewhere — you need it
-for every command below.
+for every command below. It works immediately, even before you verify your
+email.
+
+If signup sends a verification email, check your inbox and click its link.
+The link expires after **24 hours**. Verify your email before you need to log
+in again; hosted login requires a verified email address. You can keep using
+the signup token in the meantime.
 
 A few things about the token:
 
 - It **expires after 12 hours**. When it stops working, that's why. Log in
-  again (next step) to get a fresh one.
+  again (next step) to get a fresh one; login requires a verified email.
 - Treat it like a password. Anyone holding it can act as you.
 - Don't paste it into a group chat, a screenshot, or a commit.
 

@@ -4,7 +4,16 @@ Automatically find the scoring moments in a basketball video and cut out highlig
 
 The pipeline is built on a custom-trained YOLOv8 two-class detection model (`basketball` / `hoop`). Scoring detection does not depend on a fixed camera position: it uses the detected hoop location directly and checks whether the ball center enters the hoop region while moving downward, so it also works when the camera angle changes.
 
-## Pipeline
+## Use HoopAI
+
+The primary way to use HoopAI is through its account-based API: create an account,
+upload a video, poll the job status, and download your clips. Start with the
+[Student Guide](docs/STUDENT_GUIDE.md), or explore the hosted interactive API at
+[https://hoopai.ithacateens.com/docs](https://hoopai.ithacateens.com/docs).
+The hosted service owns authentication and job processing; you do not need to
+install this repository to use it.
+
+## Pipeline implementation
 
 ```
 video file
@@ -21,9 +30,9 @@ video file
                                                    highlight mp4 clips
 ```
 
-> **Current status: there is no unified entry point.** The repository contains only the four modules
-> above — no `main.py`, no CLI, no tests. To run the whole pipeline you have to wire the four steps
-> together yourself as shown in [Usage](#usage) below, or write a new entry script.
+The service's background worker uses this pipeline to process uploaded jobs.
+For local development, the repository also provides the secondary CLI described
+in [Local pipeline CLI](#local-pipeline-cli) below.
 
 ## Environment setup
 
@@ -64,36 +73,22 @@ repository — supply them locally or retrain, see [docs/RUNBOOK.md](docs/RUNBOO
 > `BasketDetector(expected_sha256=...)` — see
 > [RUNBOOK · Trust boundary for weight files](docs/RUNBOOK.md#trust-boundary-for-weight-files).
 
-## Usage
+## Local pipeline CLI
 
-For now the four modules have to be wired together by hand:
+This local/development workflow is separate from the account-based hosted
+product. From the repository root, with dependencies and the local weights file
+available, run:
 
-```python
-from ingest.frame_extractor import extract_frames
-from detect.basket_detector import BasketDetector
-from events.scoring_event import ScoringEventDetector
-from clips.clip_exporter import export_clips
-
-video = "data/samples/IMG_2362 2.MOV"
-
-detector = BasketDetector(model_path="data/models/basketball.pt", confidence=0.35)
-scorer = ScoringEventDetector(cooldown_seconds=3.0, min_downward_frames=3)
-
-for frame_idx, timestamp, frame in extract_frames(video, sample_every_n=1):
-    detection = detector.detect(frame)
-    event = scorer.update(frame_idx, timestamp, detection)
-    if event:
-        print(f"Basket @ {event.timestamp_seconds:.1f}s (conf={event.confidence:.2f})")
-
-paths = export_clips(
-    video,
-    scorer.events,
-    output_dir="output/clips",
-    pre_roll=4.0,
-    post_roll=2.0,
-)
-print(f"Exported {len(paths)} clips")
+```bash
+python hoopal.py --input /path/to/game.mp4 --output output/clips
 ```
+
+`--input` is required and must name an existing decodable video; `--output`
+defaults to `highlights`. The CLI also requires FFmpeg and YOLO weights at
+`data/models/basketball.pt` by default (or provide `--model`). It scans frames,
+then exports one MP4 per detected scoring event, named
+`{video}_basket_{index}_t{timestamp}s.mp4`; no clips are written if no events
+are detected. See [RUNBOOK](docs/RUNBOOK.md) for preflight and training details.
 
 ### Tuning parameters
 

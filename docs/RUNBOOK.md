@@ -1,11 +1,14 @@
 # Runbook
 
-HoopAI is an **offline batch tool**, not a service: there is no deployment process, no long-running
-process, no health check endpoint and no monitoring or alerting. This runbook covers the operational
-scenarios that actually exist — running the pipeline, training/retraining the model, troubleshooting,
-and rolling back weights.
+HoopAI's primary product is the account-based API service: users sign up, upload
+videos, check asynchronous job status, and download their clips. The hosted API
+has interactive documentation at https://hoopai.ithacateens.com/docs; user
+onboarding is in [STUDENT_GUIDE.md](STUDENT_GUIDE.md). The service runs the
+pipeline below as its background job worker. This runbook also documents the
+secondary local CLI, training prerequisites, troubleshooting, and weight
+rollback; it is not a claim that local training has been completed.
 
-## 1. Running the pipeline
+## 1. Local CLI (secondary development workflow)
 
 ### Preflight checks
 
@@ -21,8 +24,18 @@ for missing FFmpeg see [§4](#4-troubleshooting).
 
 ### Running it
 
-The repository has no entry script, so the four modules have to be wired together by hand — the full
-snippet is in [README · Usage](../README.md#usage).
+From the repository root, with the local prerequisites installed:
+
+```bash
+python hoopal.py --input /absolute/path/to/game.mp4 --output output/clips
+```
+
+`--input` is required and must exist; the video must be readable by OpenCV.
+`--output` defaults to `highlights`; `--model` defaults to
+`data/models/basketball.pt`. The model weights are a local prerequisite and are
+not included in the repository. FFmpeg must be available on `PATH` to export
+clips. Other options (including confidence, sampling, and pre/post-roll) are
+listed by `python hoopal.py --help`.
 
 Validate with a short video (< 30 seconds) first, then run the full recording: CPU inference is slow and
 a long video can take tens of minutes to several hours.
@@ -33,12 +46,47 @@ a long video can take tens of minutes to several hours.
 ls -lh output/clips/
 ```
 
-Each basket produces one `{video_name}_basket_{index}_t{timestamp}s.mp4`, 6 seconds long by default
+Each successful export produces one `{video_name}_basket_{index}_t{timestamp}s.mp4`, 6 seconds long by default
 (4 seconds before the event + 2 after). Spot-check two or three clips: the scoring action should land
 roughly 2 seconds from the end. If a clip contains no basket at all, see
 [§4 false positives](#too-many-false-positives-scoring-judgment-is-off).
 
 ## 2. Training and retraining the model
+
+### Finish-training checklist
+
+Training data and model checkpoints are local prerequisites, not repository
+contents. The dataset images/labels under `data/basketball_dataset/` and the
+historical checkpoint under `runs/detect/data/models/basketball/weights/` may
+not exist on a fresh clone; obtain/restore them before running the commands.
+The recorded checkpoint is an interrupted two-epoch run, not a completed
+20-epoch training run. To finish it:
+
+1. From the repository root, confirm dataset files and `last.pt` are present:
+   `data/basketball_dataset/hoopai.yaml` and
+   `runs/detect/data/models/basketball/weights/last.pt`.
+2. Activate the environment with the project dependencies and verify the YAML's
+   train/valid/test image paths resolve locally.
+3. Resume with the absolute dataset YAML path (the checkpoint's recorded
+   machine-specific path is stale):
+
+   ```bash
+   yolo detect train resume=True \
+     model="$PWD/runs/detect/data/models/basketball/weights/last.pt" \
+     data="$PWD/data/basketball_dataset/hoopai.yaml"
+   ```
+
+4. Read the trainer's reported `save_dir` and confirm completion/metrics in
+   that run's `results.csv`. Do not describe training as complete until this
+   evidence confirms it.
+5. If deploying, select `best.pt` from that verified run (not the historical
+   two-epoch checkpoint), back up the current weights, copy it into
+   `data/models/basketball.pt`, record its checksum, and validate against a
+   known-basket video using the steps below.
+
+If the checkpoint or dataset is unavailable, restore those local prerequisites
+or follow the fresh-training command below; do not claim the interrupted run
+was finished.
 
 ### Current model status
 
@@ -369,14 +417,14 @@ Check in descending order of likelihood:
 
 | Issue | Impact | Location |
 |-------|--------|----------|
-| No pipeline entry script | Every use requires hand-written wiring code | Repository root |
+| Local inference requires model weights excluded from git | The CLI and worker need a locally provisioned model file | `data/models/basketball.pt` |
 | The model trained for only 2 of 20 epochs | Elevated miss rate | `data/models/basketball.pt` |
 | Dataset paths depend on how you invoke training: `data=` must be absolute | With a relative `data=` and ultralytics < 8.3.134, training fails outright | `data/*_dataset/*.yaml`, [§4](#dataset-yaml-paths) |
 | A relative `project=` resolves to different locations per ultralytics version; the old directory still holds the 2-epoch checkpoints | `cp`-ing from the old path silently deploys the old weights | `runs/detect/data/models/` and `data/models/`, [§2](#weight-output-path-use-an-absolute-project) |
 | Class indices are hardcoded and the model's actual class names are never verified | Swapping in a model with a different class order fails silently | `ModelClass` in `detect/basket_detector.py` |
 | Weight loading goes through pickle with no signature; the checksum must be passed by hand, and there is a TOCTOU window between verification and loading | A `.pt` from an uncontrolled source executes arbitrary code on load | `BasketDetector.__init__` in `detect/basket_detector.py` |
 | `_box_overlap`'s `margin` is not configurable | Tuning the false-positive rate requires a source change | `_box_overlap` in `events/scoring_event.py` |
-| No tests | No regression protection when changing the scoring logic | Whole repository |
+| Scoring regressions exist for `_box_overlap` and `ScoringEventDetector` | Run `python -m pytest tests/test_scoring_event.py` | `tests/test_scoring_event.py` |
 | `tqdm` is a dependency but unused | No progress bar, so long videos give no feedback | `requirements.txt` |
 | No logging, everything goes through `print` | Cannot filter by level or retain run records | Whole repository |
 
@@ -384,8 +432,7 @@ Check in descending order of likelihood:
 
 This project has no alerting and no on-call rotation. For long-term maintenance, in order of payoff:
 
-1. Add an entry script `main.py` (a CLI taking the video path and output directory) — removes the largest friction in using it
-2. Continue training to 20 epochs and record the metrics — directly reduces missed baskets
-3. Add tests for `_box_overlap` and `ScoringEventDetector` — so parameters can be tuned with confidence
-4. In `BasketDetector.__init__`, compare the loaded `self.model.names` against `['basketball', 'hoop']` and raise on a mismatch — eliminates the "swapping models silently swaps ball and hoop" trap entirely, which is more reliable than a documentation warning
-5. Replace `print` with `logging` and wire up the `tqdm` progress bar
+1. Finish the interrupted model training and record verified metrics — directly targets missed baskets
+2. Expand the existing scoring regression tests in `tests/test_scoring_event.py` for `_box_overlap` and `ScoringEventDetector`
+3. In `BasketDetector.__init__`, compare the loaded `self.model.names` against `['basketball', 'hoop']` and raise on a mismatch — eliminates the "swapping models silently swaps ball and hoop" trap entirely, which is more reliable than a documentation warning
+4. Replace `print` with `logging` and wire up the `tqdm` progress bar
