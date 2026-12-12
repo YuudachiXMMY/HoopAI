@@ -172,3 +172,15 @@ by `.gitignore`; only the YAML files and the Roboflow metadata are kept):
 | `data/hoopal_dataset/` | `['Basketball', 'Hoop']` | [Roboflow Universe · yimings-workspace-vykdp/hoopai](https://universe.roboflow.com/yimings-workspace-vykdp/hoopai/dataset/dataset) (CC BY 4.0) |
 
 The class order is the same in both datasets, so `BALL_CLASS=0` / `HOOP_CLASS=1` holds for either.
+
+## License
+
+HoopAI is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
+
+This follows from the detection stack: [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) is
+AGPL-3.0, and HoopAI is offered as a network service (`backend/`). Under AGPL, anyone who uses a running
+deployment over the network must be able to get its complete source code — so any deployment should link
+to this repository. Going closed-source would require an Ultralytics Enterprise license or replacing the
+detector (only `detect/basket_detector.py` depends on Ultralytics).
+
+The training datasets are CC BY 4.0 and require attribution; see [Datasets](#datasets).
