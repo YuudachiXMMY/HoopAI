@@ -68,6 +68,7 @@ def _run_pipeline(job_id: str, video_path: str, clips_dir: str) -> None:
                 "--output", clips_dir,
                 "--model", str(config.MODEL_PATH),
                 "--sample", str(config.FRAME_SAMPLE),
+                "--min-downward-frames", str(config.MIN_DOWNWARD_FRAMES),
             ],
             capture_output=True,
             text=True,
