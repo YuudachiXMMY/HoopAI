@@ -38,8 +38,9 @@ def log_email_mode() -> None:
         log.info("outbound email: ENABLED (resend, from=%s)", config.EMAIL_FROM)
     else:
         log.warning(
-            "outbound email: DISABLED (HOOPAI_RESEND_API_KEY unset) — signups are "
-            "let through unverified. Set HOOPAI_REQUIRE_EMAIL=1 to make this fatal."
+            "outbound email: DISABLED (HOOPAI_RESEND_API_KEY unset) — accounts are "
+            "marked verified at signup and can log in without email verification. "
+            "Set HOOPAI_REQUIRE_EMAIL=1 to make missing email configuration fatal."
         )
 
 

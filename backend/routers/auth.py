@@ -97,12 +97,13 @@ def signup(data: Credentials) -> TokenResponse:
     # milliseconds and is serialised behind a semaphore, so doing it inside the
     # block would hold an open SQLite connection for the whole wait.
     password_hash = hash_password(data.password)
+    verified = 0 if config.EMAIL_ENABLED else 1
 
     with connection() as conn:
         try:
             cursor = conn.execute(
-                "INSERT INTO users (email, password_hash, verified) VALUES (?, ?, 0)",
-                (email, password_hash),
+                "INSERT INTO users (email, password_hash, verified) VALUES (?, ?, ?)",
+                (email, password_hash, verified),
             )
         except sqlite3.IntegrityError:
             raise HTTPException(

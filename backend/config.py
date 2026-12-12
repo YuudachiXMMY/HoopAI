@@ -296,9 +296,9 @@ MIN_PASSWORD_LENGTH = _int("HOOPAI_MIN_PASSWORD_LENGTH", 10)
 # API key for Resend, read by `_send_verification_email` in routers/auth.py.
 #
 # Optional, and None when unset: a student running the API on a laptop has to
-# boot without a mail provider, so a missing key leaves signup working and lets
-# the account through unverified. Refusing every signup over a configuration
-# detail would take the whole class down.
+# boot without a mail provider, so a missing key leaves signup working and marks
+# the account verified, letting local accounts log in without email verification.
+# Refusing every signup over a configuration detail would take the whole class down.
 #
 # That tolerance is also how this went wrong once already, so it is worth
 # stating what it costs. The key was absent in production across three real
@@ -352,5 +352,5 @@ if REQUIRE_EMAIL and not EMAIL_ENABLED:
         "HOOPAI_REQUIRE_EMAIL is set, so outbound email is mandatory here, but "
         "HOOPAI_RESEND_API_KEY is unset or empty. Put the key in the environment "
         "(on the server: apps/hoopai/.env.extra), or unset HOOPAI_REQUIRE_EMAIL "
-        "to run without mail — signups are then let through unverified."
+        "to run without mail — accounts are then marked verified at signup."
     )
