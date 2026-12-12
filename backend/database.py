@@ -90,15 +90,35 @@ def init_db() -> None:
                 token TEXT PRIMARY KEY,
                 user_id INTEGER NOT NULL,
                 expires_at REAL NOT NULL,
+                purpose TEXT NOT NULL DEFAULT 'signup',
+                new_email TEXT,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
             """
         )
 
         existing = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
-        if "failed_logins" not in existing:
-            conn.execute("ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0")
-        if "locked_until" not in existing:
-            conn.execute("ALTER TABLE users ADD COLUMN locked_until REAL")
-        if "verified" not in existing:
-            conn.execute("ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0")
+        for column, ddl in (
+            ("failed_logins", "ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0"),
+            ("locked_until", "ALTER TABLE users ADD COLUMN locked_until REAL"),
+            ("verified", "ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0"),
+            ("display_name", "ALTER TABLE users ADD COLUMN display_name TEXT"),
+            ("bio", "ALTER TABLE users ADD COLUMN bio TEXT"),
+            ("notify_analysis_complete", "ALTER TABLE users ADD COLUMN notify_analysis_complete INTEGER NOT NULL DEFAULT 1"),
+            ("notify_product_tips", "ALTER TABLE users ADD COLUMN notify_product_tips INTEGER NOT NULL DEFAULT 1"),
+            ("notify_auto_download", "ALTER TABLE users ADD COLUMN notify_auto_download INTEGER NOT NULL DEFAULT 0"),
+            ("private_by_default", "ALTER TABLE users ADD COLUMN private_by_default INTEGER NOT NULL DEFAULT 1"),
+            ("totp_secret", "ALTER TABLE users ADD COLUMN totp_secret TEXT"),
+            ("totp_enabled", "ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if column not in existing:
+                conn.execute(ddl)
+
+        # Databases created before this file supported anything but signup
+        # verification still need the two new columns — same reasoning as the
+        # users-table loop above, just a second table.
+        vt_existing = {row["name"] for row in conn.execute("PRAGMA table_info(verification_tokens)")}
+        if "purpose" not in vt_existing:
+            conn.execute("ALTER TABLE verification_tokens ADD COLUMN purpose TEXT NOT NULL DEFAULT 'signup'")
+        if "new_email" not in vt_existing:
+            conn.execute("ALTER TABLE verification_tokens ADD COLUMN new_email TEXT")

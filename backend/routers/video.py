@@ -25,48 +25,18 @@ from __future__ import annotations
 import logging
 import uuid
 from pathlib import Path
-from typing import Annotated
 
-import jwt
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
 from backend import config, jobs
 from backend.database import connection
-from backend.security import decode_token
+from backend.security import CurrentUser
 
 log = logging.getLogger("hoopai.video")
 
 router = APIRouter()
-
-# Replaces `authorization: str = Header(...)` plus a manual
-# `.replace("Bearer ", "")`. That string replace was not anchored, so a token
-# containing the substring anywhere had it stripped out of the middle; the
-# scheme was never actually verified either.
-_bearer = HTTPBearer(auto_error=True)
-
-
-def current_user(
-    credentials: Annotated[HTTPAuthorizationCredentials, Depends(_bearer)],
-) -> int:
-    try:
-        return decode_token(credentials.credentials)
-    except (jwt.InvalidTokenError, ValueError, TypeError):
-        # ValueError/TypeError cover `int(payload["sub"])` inside decode_token.
-        # Not reachable today — only create_token mints a sub, and PyJWT >=2.10
-        # requires it to be a string — but a non-integer sub must be a 401, not
-        # a 500. An auth path should not contain a branch that fails in the
-        # shape of a server error.
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token.",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from None
-
-
-CurrentUser = Annotated[int, Depends(current_user)]
 
 
 class UploadAccepted(BaseModel):

@@ -162,6 +162,94 @@ export function isTokenExpired(token: string): boolean {
   return Date.now() >= payload.exp * 1000
 }
 
+// Mirrors backend.routers.auth.AccountInfo exactly.
+export type AccountInfo = {
+  email: string
+  pending_email: string | null
+  display_name: string | null
+  bio: string | null
+  notify_analysis_complete: boolean
+  notify_product_tips: boolean
+  notify_auto_download: boolean
+  private_by_default: boolean
+  totp_enabled: boolean
+}
+
+export async function getAccount(): Promise<AccountInfo> {
+  const response = await api.get<AccountInfo>("/auth/me")
+  return response.data
+}
+
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await api.post("/auth/password", { current_password: currentPassword, new_password: newPassword })
+}
+
+export async function requestEmailChange(newEmail: string, currentPassword: string): Promise<string> {
+  const response = await api.post<{ message: string }>("/auth/email", {
+    new_email: newEmail,
+    current_password: currentPassword,
+  })
+  return response.data.message
+}
+
+export async function updatePreferences(
+  patch: Partial<
+    Pick<
+      AccountInfo,
+      "notify_analysis_complete" | "notify_product_tips" | "notify_auto_download" | "private_by_default"
+    >
+  >,
+): Promise<AccountInfo> {
+  const response = await api.patch<AccountInfo>("/auth/preferences", patch)
+  return response.data
+}
+
+export async function updateProfile(patch: { display_name?: string; bio?: string }): Promise<AccountInfo> {
+  const response = await api.patch<AccountInfo>("/auth/profile", patch)
+  return response.data
+}
+
+export async function setupTwoFactor(): Promise<{ secret: string; provisioning_uri: string }> {
+  const response = await api.post<{ secret: string; provisioning_uri: string }>("/auth/2fa/setup")
+  return response.data
+}
+
+export async function verifyTwoFactor(code: string): Promise<void> {
+  await api.post("/auth/2fa/verify", { code })
+}
+
+export async function disableTwoFactor(currentPassword: string): Promise<void> {
+  await api.post("/auth/2fa/disable", { current_password: currentPassword })
+}
+
+// Second argument is only sent on the retry after the server has asked for
+// it (see LoginPage) — login() with it omitted is indistinguishable from the
+// current single-step flow for every account that has not turned 2FA on.
+export async function login(
+  email: string,
+  password: string,
+  totpCode?: string,
+): Promise<{ token: string; email: string }> {
+  const response = await api.post<{ token: string; email: string }>("/auth/login", {
+    email,
+    password,
+    ...(totpCode ? { totp_code: totpCode } : {}),
+  })
+  return response.data
+}
+
+// The backend answers a 2FA account's first login attempt with a 401 and
+// this exact detail string (backend/routers/auth.py's "totp-required"
+// outcome) rather than a different status code, so that an account with no
+// 2FA configured sees no change in behaviour at all.
+export function needsTwoFactorCode(error: unknown): boolean {
+  return (
+    isApiStatus(error, 401) &&
+    axios.isAxiosError<ApiErrorData>(error) &&
+    error.response?.data?.detail === "Two-factor authentication code required."
+  )
+}
+
 export async function uploadVideo(file: File): Promise<{ job_id: string; status: string }> {
   const form = new FormData()
   form.append("file", file)
