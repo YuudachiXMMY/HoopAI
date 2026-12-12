@@ -404,7 +404,7 @@ Check in descending order of likelihood:
 ### Too many false positives (scoring judgment is off)
 
 1. **`margin` is too wide** — `_box_overlap(margin=1.4)` in `events/scoring_event.py` enlarges the hoop region by 1.4×, so a rim-out can be counted as a basket. The value is hardcoded and requires a source change; lowering it also lowers recall.
-2. **The downward-frame requirement is too low** — raise `min_downward_frames` (default 3) to require a longer descending trajectory.
+2. **The downward-frame requirement is too low** — raise `--min-downward-frames` (default `2` via `hoopal.py`/`HOOPAI_MIN_DOWNWARD_FRAMES`; `3` is only `ScoringEventDetector`'s own bare constructor default) to require a longer descending trajectory.
 3. **Only the ball center is considered** — the check only tests whether the ball's center point falls inside the enlarged box, ignoring the ball's diameter, so a small ball far from the camera is easier to misjudge.
 
 ### Inference is too slow
