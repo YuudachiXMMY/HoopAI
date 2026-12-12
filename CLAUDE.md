@@ -4,9 +4,12 @@ Basketball scoring detection and highlight-clip pipeline. Pure Python, offline b
 
 ## The single most important thing
 
-**The pipeline has no entry script.** `ingest/`, `detect/`, `events/` and `clips/` are libraries — no
-CLI and no `if __name__ == "__main__"` between them. Do not look for one. Running the pipeline requires
-hand-written wiring code; a usable snippet is in [README · Usage](README.md#usage).
+**`hoopal.py` at the repo root is the pipeline's entry point.** `ingest/`, `detect/`, `events/` and
+`clips/` are themselves still libraries with no CLI of their own — no `if __name__ == "__main__"`
+inside any of them — but `hoopal.py` already wires the four stages into a runnable `argparse` CLI
+(`python hoopal.py --input <video> --output <dir>`), so do not write that wiring by hand. It is also
+exactly what `backend/jobs.py::_run_pipeline` subprocesses to run a job, so it is the pipeline's one
+real entry point either way you reach it. See [README · Local pipeline CLI](README.md#local-pipeline-cli).
 
 Two things in the tree are not part of that and do run directly: `backend/` is a FastAPI service
 (`uvicorn backend.main:app`, deployed — see [STUDENT_GUIDE · Part 2](docs/STUDENT_GUIDE.md)), and
