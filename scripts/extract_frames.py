@@ -36,6 +36,12 @@ def _require(tool: str) -> None:
         sys.exit(f"  {tool} not found. Install it with:  brew install ffmpeg")
 
 
+def _error_detail(exc: subprocess.CalledProcessError) -> str:
+    """The failing command's stderr, falling back to str(exc) when none was captured."""
+    stderr = (exc.stderr or "").strip()
+    return stderr if stderr else str(exc)
+
+
 def _color_transfer(video: Path) -> str:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0",
@@ -55,15 +61,12 @@ def _to_sdr(video: Path, tmp_dir: Path) -> Path:
     subprocess.run(
         ["avconvert", "--source", str(video), "--preset", "Preset1920x1080",
          "--output", str(sdr), "--replace"],
-        capture_output=True, check=True,
+        capture_output=True, text=True, check=True,
     )
     return sdr
 
 
 def extract(video: Path, out_root: Path, fps: float) -> int:
-    dest = out_root / video.stem
-    dest.mkdir(parents=True, exist_ok=True)
-
     with tempfile.TemporaryDirectory() as tmp:
         source = video
         if _color_transfer(video) in HDR_TRANSFERS:
@@ -74,10 +77,12 @@ def extract(video: Path, out_root: Path, fps: float) -> int:
         subprocess.run(
             ["ffmpeg", "-v", "error", "-y", "-i", str(source),
              "-vf", f"fps={fps}", "-q:v", "2", str(pattern)],
-            check=True,
+            capture_output=True, text=True, check=True,
         )
 
         frames = sorted(Path(tmp).glob("f_*.jpg"))
+        dest = out_root / video.stem
+        dest.mkdir(parents=True, exist_ok=True)
         for i, frame in enumerate(frames):
             # fps filter emits frame i at time i/fps
             ts = i / fps
@@ -108,7 +113,7 @@ def main() -> None:
         try:
             total += extract(video.expanduser(), args.out.expanduser(), args.fps)
         except subprocess.CalledProcessError as exc:
-            print(f"  {video.name}: failed ({exc}), skipping")
+            print(f"  {video.name}: failed ({_error_detail(exc)}), skipping")
             failed.append(video.name)
 
     print(f"\n  Total: {total} frames")
