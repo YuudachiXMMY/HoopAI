@@ -6,11 +6,12 @@ import logging
 import secrets
 import sqlite3
 import time
+from typing import Literal
 
 import httpx
 import pyotp
 from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 from backend import config
 from backend.database import connection
@@ -90,10 +91,34 @@ class PreferencesRequest(BaseModel):
     notify_auto_download: bool | None = None
     private_by_default: bool | None = None
 
+    @model_validator(mode="after")
+    def _reject_explicit_nulls(self) -> "PreferencesRequest":
+        # `bool | None` exists so an OMITTED field means "leave unchanged" —
+        # that's what update_preferences' exclude_unset=True relies on. But
+        # the same type also lets a client send the field with value `null`,
+        # which is "explicitly set to None," not "omitted." That value then
+        # reaches a NOT NULL column and raises a raw sqlite3.IntegrityError
+        # (an unhandled 500) instead of a clean 422. Reject it here, where a
+        # bad request belongs.
+        explicit_nulls = [field for field in self.model_fields_set if getattr(self, field) is None]
+        if explicit_nulls:
+            raise ValueError(f"{', '.join(explicit_nulls)} cannot be null; omit the field to leave it unchanged.")
+        return self
+
 
 class ProfileRequest(BaseModel):
     display_name: str | None = Field(default=None, max_length=80)
     bio: str | None = Field(default=None, max_length=500)
+
+
+class TwoFactorSetupRequest(BaseModel):
+    # Password-gated like disable_two_factor: setup overwrites totp_secret and
+    # clears totp_enabled unconditionally, so a bare valid token — the thing an
+    # attacker might actually have stolen — must not be enough to reach it. A
+    # version of this endpoint that skipped this check let anyone holding a
+    # live token silently turn an account's 2FA off (and re-enable it under a
+    # secret of their own choosing) with no password involved at all.
+    current_password: str = Field(max_length=1024)
 
 
 class TwoFactorSetupResponse(BaseModel):
@@ -116,12 +141,21 @@ def _normalise(email: str) -> str:
     return email.strip().lower()
 
 
-def _send_email(to_email: str, subject: str, body_html: str) -> None:
-    """Send a transactional email via Resend. No-op if RESEND_API_KEY is unset."""
+def _send_email(to_email: str, subject: str, body_html: str) -> bool:
+    """Send a transactional email via Resend.
+
+    Returns True when the mail was either sent or deliberately skipped because
+    no RESEND_API_KEY is configured (see config.EMAIL_ENABLED's docstring —
+    that's a documented local-dev tolerance, not a failure). Returns False
+    only when a send was actually attempted and did not succeed, so a caller
+    where delivery matters (e.g. an email-change confirmation) can tell
+    "nothing was sent because mail is off" apart from "mail is on and this one
+    failed."
+    """
     api_key = config.RESEND_API_KEY
     if not api_key:
         log.warning("RESEND_API_KEY not set — skipping %r email for %s", subject, to_email)
-        return
+        return True
 
     try:
         resp = httpx.post(
@@ -132,15 +166,17 @@ def _send_email(to_email: str, subject: str, body_html: str) -> None:
         )
         if resp.status_code >= 400:
             log.error("Resend API error %s: %s", resp.status_code, resp.text)
-        else:
-            log.info("%r email sent to %s", subject, to_email)
+            return False
+        log.info("%r email sent to %s", subject, to_email)
+        return True
     except Exception:
         log.exception("failed to send %r email to %s", subject, to_email)
+        return False
 
 
-def _send_verification_email(to_email: str, token: str) -> None:
+def _send_verification_email(to_email: str, token: str) -> bool:
     verify_url = f"https://hoopai.ithacateens.com/auth/verify/{token}"
-    _send_email(
+    return _send_email(
         to_email,
         "Verify your HoopAI account",
         (
@@ -152,9 +188,9 @@ def _send_verification_email(to_email: str, token: str) -> None:
     )
 
 
-def _send_email_change_email(to_email: str, token: str) -> None:
+def _send_email_change_email(to_email: str, token: str) -> bool:
     verify_url = f"https://hoopai.ithacateens.com/auth/email/verify/{token}"
-    _send_email(
+    return _send_email(
         to_email,
         "Confirm your new HoopAI email address",
         (
@@ -228,6 +264,9 @@ def verify_email(token: str) -> VerifyResponse:
     return VerifyResponse(message="Email verified. You can now log in.")
 
 
+_LoginOutcome = Literal["unknown", "unverified", "locked", "wrong-password", "totp-required", "totp-invalid", "ok"]
+
+
 @router.post("/login", response_model=TokenResponse)
 def login(data: LoginRequest) -> TokenResponse:
     email = _normalise(data.email)
@@ -258,6 +297,8 @@ def login(data: LoginRequest) -> TokenResponse:
     # rolled back on its way out, and the throttle counted to one forever while
     # looking entirely correct in the source. The tests caught it; reading it
     # did not. Hence: decide inside the block, raise after it has committed.
+    outcome: _LoginOutcome
+    retry_after: int
     with connection() as conn:
         user = conn.execute(
             """
@@ -336,6 +377,10 @@ def login(data: LoginRequest) -> TokenResponse:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Two-factor authentication code required.",
+            # A stable, non-prose signal for the frontend's needsTwoFactorCode
+            # to key off of, so a copy edit to `detail` can't silently break
+            # the two-step login flow — see frontend/src/api.ts.
+            headers={"X-HoopAI-Error": "totp_required"},
         )
     if outcome == "totp-invalid":
         raise HTTPException(
@@ -363,15 +408,16 @@ def _load_user_row(user_id: int, conn) -> sqlite3.Row:
     return row
 
 
-@router.get("/me", response_model=AccountInfo)
-def get_account(user_id: CurrentUser) -> AccountInfo:
-    with connection() as conn:
-        user = _load_user_row(user_id, conn)
-        pending = conn.execute(
-            "SELECT new_email FROM verification_tokens WHERE user_id = ? AND purpose = 'email_change'",
-            (user_id,),
-        ).fetchone()
-
+def _account_info(user: sqlite3.Row, conn) -> AccountInfo:
+    """Build the AccountInfo response from a loaded user row. One place for the
+    pending-email lookup and field list so a future column, or a fix to the
+    pending-email query, only has to change once instead of in get_account,
+    update_preferences, and update_profile separately.
+    """
+    pending = conn.execute(
+        "SELECT new_email FROM verification_tokens WHERE user_id = ? AND purpose = 'email_change'",
+        (user["id"],),
+    ).fetchone()
     return AccountInfo(
         email=user["email"],
         pending_email=pending["new_email"] if pending else None,
@@ -385,6 +431,25 @@ def get_account(user_id: CurrentUser) -> AccountInfo:
     )
 
 
+def _apply_partial_update(conn, user_id: int, updates: dict) -> None:
+    """Shared by update_preferences/update_profile. `updates` keys are always
+    Pydantic field names from PreferencesRequest/ProfileRequest, never
+    request-controlled strings, so this f-string builds a fixed SQL shape —
+    only the bound values are attacker-influenced.
+    """
+    if not updates:
+        return
+    assignments = ", ".join(f"{column} = ?" for column in updates)
+    conn.execute(f"UPDATE users SET {assignments} WHERE id = ?", (*updates.values(), user_id))
+
+
+@router.get("/me", response_model=AccountInfo)
+def get_account(user_id: CurrentUser) -> AccountInfo:
+    with connection() as conn:
+        user = _load_user_row(user_id, conn)
+        return _account_info(user, conn)
+
+
 @router.post("/password", response_model=VerifyResponse)
 def change_password(data: ChangePasswordRequest, user_id: CurrentUser) -> VerifyResponse:
     # Hashed outside the connection for the same reason as signup: argon2
@@ -392,11 +457,19 @@ def change_password(data: ChangePasswordRequest, user_id: CurrentUser) -> Verify
     with connection() as conn:
         user = _load_user_row(user_id, conn)
         if not verify_password(data.current_password, user["password_hash"]):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect.")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect.")
 
     new_hash = hash_password(data.new_password)
     with connection() as conn:
-        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, user_id))
+        cursor = conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (new_hash, user_id))
+        if cursor.rowcount == 0:
+            # The account vanished in the window between the password check
+            # above and this UPDATE (hashing takes tens of milliseconds and
+            # runs outside any connection — see the comment on signup). A
+            # 0-row UPDATE must not be reported as a successful password
+            # change: that would tell the caller their account is protected
+            # by a password that was, in fact, never written anywhere.
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account no longer exists.")
 
     log.info("password changed: user %s", user_id)
     return VerifyResponse(message="Password updated.")
@@ -409,7 +482,7 @@ def request_email_change(data: ChangeEmailRequest, user_id: CurrentUser) -> Veri
     with connection() as conn:
         user = _load_user_row(user_id, conn)
         if not verify_password(data.current_password, user["password_hash"]):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect.")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect.")
 
         taken = conn.execute("SELECT id FROM users WHERE email = ?", (new_email,)).fetchone()
         if taken is not None:
@@ -433,8 +506,21 @@ def request_email_change(data: ChangeEmailRequest, user_id: CurrentUser) -> Veri
             (token, user_id, time.time() + _VERIFICATION_TTL_SECONDS, new_email),
         )
 
-    _send_email_change_email(new_email, token)
+    sent = _send_email_change_email(new_email, token)
     log.info("email change requested: user %s", user_id)
+    if not sent:
+        # The token row above already committed. Reporting success here would
+        # leave the caller waiting on a confirmation link that was never
+        # actually sent, with pending_email populated and no way to know
+        # anything went wrong until the token quietly expires in 24h. Clean
+        # up the token so this doesn't also block a retry via the "one
+        # pending change at a time" delete above.
+        with connection() as conn:
+            conn.execute("DELETE FROM verification_tokens WHERE token = ?", (token,))
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not send the confirmation email. Please try again in a moment.",
+        )
     return VerifyResponse(message=f"Confirmation link sent to {new_email}.")
 
 
@@ -472,91 +558,101 @@ def verify_email_change(token: str) -> VerifyResponse:
 def update_preferences(data: PreferencesRequest, user_id: CurrentUser) -> AccountInfo:
     updates = data.model_dump(exclude_unset=True)
     with connection() as conn:
-        if updates:
-            # Column names come from PreferencesRequest's own field names, not
-            # from request data, so this f-string builds a fixed SQL shape —
-            # only the bound values below are attacker-influenced.
-            assignments = ", ".join(f"{column} = ?" for column in updates)
-            conn.execute(
-                f"UPDATE users SET {assignments} WHERE id = ?",
-                (*updates.values(), user_id),
-            )
+        _apply_partial_update(conn, user_id, updates)
         user = _load_user_row(user_id, conn)
-        pending = conn.execute(
-            "SELECT new_email FROM verification_tokens WHERE user_id = ? AND purpose = 'email_change'",
-            (user_id,),
-        ).fetchone()
-
-    return AccountInfo(
-        email=user["email"],
-        pending_email=pending["new_email"] if pending else None,
-        display_name=user["display_name"],
-        bio=user["bio"],
-        notify_analysis_complete=bool(user["notify_analysis_complete"]),
-        notify_product_tips=bool(user["notify_product_tips"]),
-        notify_auto_download=bool(user["notify_auto_download"]),
-        private_by_default=bool(user["private_by_default"]),
-        totp_enabled=bool(user["totp_enabled"]),
-    )
+        return _account_info(user, conn)
 
 
 @router.patch("/profile", response_model=AccountInfo)
 def update_profile(data: ProfileRequest, user_id: CurrentUser) -> AccountInfo:
     updates = data.model_dump(exclude_unset=True)
     with connection() as conn:
-        if updates:
-            assignments = ", ".join(f"{column} = ?" for column in updates)
-            conn.execute(
-                f"UPDATE users SET {assignments} WHERE id = ?",
-                (*updates.values(), user_id),
-            )
+        _apply_partial_update(conn, user_id, updates)
         user = _load_user_row(user_id, conn)
-        pending = conn.execute(
-            "SELECT new_email FROM verification_tokens WHERE user_id = ? AND purpose = 'email_change'",
-            (user_id,),
-        ).fetchone()
+        info = _account_info(user, conn)
 
     log.info("profile updated: user %s", user_id)
-    return AccountInfo(
-        email=user["email"],
-        pending_email=pending["new_email"] if pending else None,
-        display_name=user["display_name"],
-        bio=user["bio"],
-        notify_analysis_complete=bool(user["notify_analysis_complete"]),
-        notify_product_tips=bool(user["notify_product_tips"]),
-        notify_auto_download=bool(user["notify_auto_download"]),
-        private_by_default=bool(user["private_by_default"]),
-        totp_enabled=bool(user["totp_enabled"]),
-    )
+    return info
 
 
 @router.post("/2fa/setup", response_model=TwoFactorSetupResponse)
-def setup_two_factor(user_id: CurrentUser) -> TwoFactorSetupResponse:
+def setup_two_factor(data: TwoFactorSetupRequest, user_id: CurrentUser) -> TwoFactorSetupResponse:
     """Generate (or regenerate) a TOTP secret. Not yet enabled — enabling
     happens in /2fa/verify, once the caller has proven they can actually
     produce a code from it. Storing the secret here but leaving totp_enabled
     at 0 means an abandoned setup never locks anyone out: login only checks
     totp_enabled, not whether a secret is present.
+
+    Password-gated for the same reason as disable_two_factor: this
+    unconditionally overwrites totp_secret and clears totp_enabled, so a bare
+    valid token is not enough to reach it — otherwise a stolen-but-live token
+    could silently turn an already-enabled account's 2FA off and reinstall a
+    secret the attacker controls, with no password involved at all.
     """
-    secret = pyotp.random_base32()
     with connection() as conn:
         user = _load_user_row(user_id, conn)
+        if not verify_password(data.current_password, user["password_hash"]):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect.")
+
+        secret = pyotp.random_base32()
         conn.execute("UPDATE users SET totp_secret = ?, totp_enabled = 0 WHERE id = ?", (secret, user_id))
 
     uri = pyotp.TOTP(secret).provisioning_uri(name=user["email"], issuer_name="HoopAI")
     return TwoFactorSetupResponse(secret=secret, provisioning_uri=uri)
 
 
+_TotpVerifyOutcome = Literal["locked", "not-set-up", "invalid", "ok"]
+
+
 @router.post("/2fa/verify", response_model=VerifyResponse)
 def verify_two_factor(data: TwoFactorCodeRequest, user_id: CurrentUser) -> VerifyResponse:
+    now = time.time()
+    outcome: _TotpVerifyOutcome
+    retry_after = 0
+
+    # Same shape as login(): decide inside the block, raise after it has
+    # committed, so a lockout UPDATE is never rolled back by the exception
+    # that reports it.
     with connection() as conn:
         user = _load_user_row(user_id, conn)
-        if not user["totp_secret"]:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Call /auth/2fa/setup first.")
-        if not pyotp.TOTP(user["totp_secret"]).verify(data.code, valid_window=1):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid verification code.")
 
-        conn.execute("UPDATE users SET totp_enabled = 1 WHERE id = ?", (user_id,))
+        if (user["totp_verify_locked_until"] or 0) > now:
+            outcome, retry_after = "locked", int(user["totp_verify_locked_until"] - now) + 1
+        elif not user["totp_secret"]:
+            outcome = "not-set-up"
+        elif not pyotp.TOTP(user["totp_secret"]).verify(data.code, valid_window=1):
+            # Unlike login's TOTP check, an authenticated caller here needs no
+            # password to keep guessing — only a live token. Without its own
+            # throttle this endpoint allows unlimited 6-digit guesses against
+            # whatever secret setup last installed.
+            failures = user["totp_verify_failures"] + 1
+            locks_now = failures >= config.LOGIN_MAX_FAILURES
+            conn.execute(
+                "UPDATE users SET totp_verify_failures = ?, totp_verify_locked_until = ? WHERE id = ?",
+                (
+                    0 if locks_now else failures,
+                    now + config.LOGIN_LOCKOUT_SECONDS if locks_now else None,
+                    user_id,
+                ),
+            )
+            outcome = "invalid"
+        else:
+            conn.execute(
+                "UPDATE users SET totp_enabled = 1, totp_verify_failures = 0, totp_verify_locked_until = NULL WHERE id = ?",
+                (user_id,),
+            )
+            outcome = "ok"
+
+    if outcome == "locked":
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many invalid codes. Try again in {retry_after} seconds.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    if outcome == "not-set-up":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Call /auth/2fa/setup first.")
+    if outcome == "invalid":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid verification code.")
 
     log.info("2FA enabled: user %s", user_id)
     return VerifyResponse(message="Two-factor authentication enabled.")
@@ -570,7 +666,7 @@ def disable_two_factor(data: TwoFactorDisableRequest, user_id: CurrentUser) -> V
     with connection() as conn:
         user = _load_user_row(user_id, conn)
         if not verify_password(data.current_password, user["password_hash"]):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect.")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect.")
 
         conn.execute("UPDATE users SET totp_enabled = 0, totp_secret = NULL WHERE id = ?", (user_id,))
 

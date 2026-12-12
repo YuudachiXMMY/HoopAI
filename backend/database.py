@@ -110,6 +110,8 @@ def init_db() -> None:
             ("private_by_default", "ALTER TABLE users ADD COLUMN private_by_default INTEGER NOT NULL DEFAULT 1"),
             ("totp_secret", "ALTER TABLE users ADD COLUMN totp_secret TEXT"),
             ("totp_enabled", "ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0"),
+            ("totp_verify_failures", "ALTER TABLE users ADD COLUMN totp_verify_failures INTEGER NOT NULL DEFAULT 0"),
+            ("totp_verify_locked_until", "ALTER TABLE users ADD COLUMN totp_verify_locked_until REAL"),
         ):
             if column not in existing:
                 conn.execute(ddl)

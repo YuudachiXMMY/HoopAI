@@ -142,9 +142,9 @@ export function getAuthUserEmail(): string | null {
   return decodeJwtPayload(token)?.email ?? null
 }
 
-// The backend stores no display name (users table is email + password_hash
-// only — see backend/routers/auth.py), so there is nothing to show but a
-// name derived from the one real, persisted field.
+// Fallback shown until the account has a real display_name set (the column
+// is nullable, and every signup starts out without one) — derived from the
+// one field that's guaranteed to exist.
 export function displayNameFromEmail(email: string): string {
   const local = email.split("@")[0] ?? email
   const words = local
@@ -204,13 +204,19 @@ export async function updatePreferences(
   return response.data
 }
 
-export async function updateProfile(patch: { display_name?: string; bio?: string }): Promise<AccountInfo> {
+// `string | null` on both fields, not just `string`, because the backend's
+// ProfileRequest accepts `str | None` over nullable columns — sending `null`
+// is the real mechanism for clearing display_name/bio back to unset, a
+// different persisted state than an empty string.
+export async function updateProfile(patch: { display_name?: string | null; bio?: string | null }): Promise<AccountInfo> {
   const response = await api.patch<AccountInfo>("/auth/profile", patch)
   return response.data
 }
 
-export async function setupTwoFactor(): Promise<{ secret: string; provisioning_uri: string }> {
-  const response = await api.post<{ secret: string; provisioning_uri: string }>("/auth/2fa/setup")
+export async function setupTwoFactor(currentPassword: string): Promise<{ secret: string; provisioning_uri: string }> {
+  const response = await api.post<{ secret: string; provisioning_uri: string }>("/auth/2fa/setup", {
+    current_password: currentPassword,
+  })
   return response.data
 }
 
@@ -238,15 +244,18 @@ export async function login(
   return response.data
 }
 
-// The backend answers a 2FA account's first login attempt with a 401 and
-// this exact detail string (backend/routers/auth.py's "totp-required"
-// outcome) rather than a different status code, so that an account with no
-// 2FA configured sees no change in behaviour at all.
+// The backend answers a 2FA account's first login attempt with a 401 and an
+// `X-HoopAI-Error: totp_required` header (backend/routers/auth.py's
+// "totp-required" outcome), rather than a different status code, so that an
+// account with no 2FA configured sees no change in behaviour at all. Keying
+// off this header rather than the human-readable `detail` string means a
+// copy edit to that message can't silently desync the two sides and break
+// the two-step login flow.
 export function needsTwoFactorCode(error: unknown): boolean {
   return (
     isApiStatus(error, 401) &&
-    axios.isAxiosError<ApiErrorData>(error) &&
-    error.response?.data?.detail === "Two-factor authentication code required."
+    axios.isAxiosError(error) &&
+    error.response?.headers?.["x-hoopai-error"] === "totp_required"
   )
 }
 

@@ -75,6 +75,17 @@ export function SettingsView({
     setAccountError("")
   }
 
+  // Shared by every "an action just succeeded server-side, now re-sync the
+  // locally held account" call site. Swallowing this refetch's failure
+  // silently (as each call site used to do individually) left the UI
+  // showing stale security-relevant state — e.g. 2FA still "Not enabled"
+  // right after it was actually turned on — with no indication anything
+  // was wrong, so a failure here now surfaces as a visible notice instead.
+  const refreshAccount = () =>
+    getAccount()
+      .then(applyAccount)
+      .catch(() => setAccountError("Saved, but couldn't refresh your account view. Reload to confirm."))
+
   // -- Profile: display name / bio -----------------------------------------
   const [displayName, setDisplayName] = useState("")
   const [bio, setBio] = useState("")
@@ -133,7 +144,7 @@ export function SettingsView({
       )
       setEmailStatus({ kind: "sent", message })
       event.currentTarget.reset()
-      getAccount().then(applyAccount).catch(() => undefined)
+      refreshAccount()
     } catch (err) {
       setEmailStatus({ kind: "error", message: getApiError(err, "Could not update your email.") })
     }
@@ -167,17 +178,23 @@ export function SettingsView({
   }
 
   // -- Security: two-factor authentication ---------------------------------
-  const [twoFactorStage, setTwoFactorStage] = useState<"idle" | "setup" | "disable">("idle")
+  // "setup-password" collects the current password before calling
+  // /2fa/setup — that endpoint overwrites totp_secret and clears
+  // totp_enabled unconditionally, so (same as disabling) it requires proof
+  // of the password rather than just a valid session.
+  const [twoFactorStage, setTwoFactorStage] = useState<"idle" | "setup-password" | "setup" | "disable">("idle")
   const [twoFactorSecret, setTwoFactorSecret] = useState<{ secret: string; provisioning_uri: string } | null>(null)
   const [twoFactorStatus, setTwoFactorStatus] = useState<{ kind: "idle" | "busy" | "error"; message: string }>({
     kind: "idle",
     message: "",
   })
 
-  const startTwoFactorSetup = async () => {
+  const submitTwoFactorSetup = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
     setTwoFactorStatus({ kind: "busy", message: "" })
     try {
-      setTwoFactorSecret(await setupTwoFactor())
+      setTwoFactorSecret(await setupTwoFactor(String(form.get("current_password") ?? "")))
       setTwoFactorStage("setup")
       setTwoFactorStatus({ kind: "idle", message: "" })
     } catch (err) {
@@ -194,7 +211,7 @@ export function SettingsView({
       setTwoFactorStage("idle")
       setTwoFactorSecret(null)
       setTwoFactorStatus({ kind: "idle", message: "" })
-      getAccount().then(applyAccount).catch(() => undefined)
+      refreshAccount()
     } catch (err) {
       setTwoFactorStatus({ kind: "error", message: getApiError(err, "That code didn't work.") })
     }
@@ -208,7 +225,7 @@ export function SettingsView({
       await disableTwoFactor(String(form.get("current_password") ?? ""))
       setTwoFactorStage("idle")
       setTwoFactorStatus({ kind: "idle", message: "" })
-      getAccount().then(applyAccount).catch(() => undefined)
+      refreshAccount()
     } catch (err) {
       setTwoFactorStatus({ kind: "error", message: getApiError(err, "Could not disable two-factor authentication.") })
     }
@@ -481,7 +498,7 @@ export function SettingsView({
                 <button
                   className="security-trigger"
                   type="button"
-                  onClick={() => (account?.totp_enabled ? setTwoFactorStage("disable") : startTwoFactorSetup())}
+                  onClick={() => setTwoFactorStage(account?.totp_enabled ? "disable" : "setup-password")}
                   aria-expanded={twoFactorStage !== "idle"}
                   disabled={!account || twoFactorStatus.kind === "busy"}
                 >
@@ -495,6 +512,23 @@ export function SettingsView({
                 </button>
 
                 {twoFactorStatus.kind === "error" && <p className="inline-error">{twoFactorStatus.message}</p>}
+
+                {twoFactorStage === "setup-password" && (
+                  <form className="password-form" onSubmit={submitTwoFactorSetup}>
+                    <label>
+                      <span>Current password</span>
+                      <input name="current_password" type="password" autoComplete="current-password" autoFocus required />
+                    </label>
+                    <div className="card-actions">
+                      <button className="secondary-button" type="button" onClick={() => setTwoFactorStage("idle")}>
+                        Cancel
+                      </button>
+                      <button className="primary-button" type="submit" disabled={twoFactorStatus.kind === "busy"}>
+                        {twoFactorStatus.kind === "busy" ? "Verifying..." : "Continue"}
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {twoFactorStage === "setup" && twoFactorSecret && (
                   <form className="password-form" onSubmit={submitTwoFactorCode}>
