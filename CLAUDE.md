@@ -68,6 +68,8 @@ yolo detect predict model=data/models/basketball.pt source=<video> conf=0.35
 # Dataset prep utilities (sample frames for labeling, merge labeled batches)
 python scripts/extract_frames.py --help
 python scripts/build_dataset.py --help
+# Export the local Label Studio project as YOLO (run with Label Studio's own Python)
+SENTRY_DSN= ~/.local/share/uv/tools/label-studio/bin/python scripts/export_labelstudio.py --help
 ```
 
 ## Pitfalls
