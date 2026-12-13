@@ -168,3 +168,56 @@ def test_ball_through_the_rim_but_outside_the_hoop_width_does_not_count():
         d = detection(y)
         d["ball"]["center"] = (x, y)
         assert detector.update(i, i * 0.1, d) is None
+
+
+def test_ball_rolling_on_the_rim_then_dropping_in_counts():
+    # IMG_5334: the ball sits on the rim (center at the box's top edge, never
+    # clearly above it), then drops through. Hoop box top is y=40, height 20.
+    detector = ScoringEventDetector()
+    path = (41, 42, 41, 42, 43, 50, 55)
+    events = [detector.update(i, i * 0.1, detection(y)) for i, y in enumerate(path)]
+    assert any(e is not None for e in events)
+
+
+# Issue 15, balls: scoring follows each ball on its own instead of "the most
+# confident ball", which stitches different objects into one path.
+
+def balls_frame(*balls, hoop=GAME_HOOP):
+    dets = [{"center": c, "confidence": conf} for c, conf in balls]
+    dets.sort(key=lambda d: d["confidence"], reverse=True)
+    return {"ball": dets[0] if dets else None, "balls": dets, "hoop": hoop, "hoops": [hoop]}
+
+
+def test_more_confident_ball_on_the_floor_does_not_hide_the_shot():
+    # IMG_5317: a ball lying on the floor outscores the shot dropping in.
+    detector = ScoringEventDetector()
+    floor = ((400, 300), 0.9)
+    shot = [(50, 30), (50, 35), (50, 45), (50, 55)]
+    events = [detector.update(i, i * 0.03, balls_frame(floor, (c, 0.5)))
+              for i, c in enumerate(shot)]
+    assert events[-1] is not None
+    assert events[-1].ball_center == (50, 55)
+
+
+def test_shot_hidden_in_the_net_for_a_few_frames_still_counts():
+    detector = ScoringEventDetector()
+    floor = ((400, 300), 0.9)
+    frames = [[floor, ((50, 30), 0.5)], [floor, ((50, 35), 0.5)],
+              [floor], [floor], [floor],  # shot hidden by the net
+              [floor, ((50, 50), 0.5)], [floor, ((50, 55), 0.5)]]
+    events = [detector.update(i, i * 0.03, balls_frame(*f)) for i, f in enumerate(frames)]
+    assert any(e is not None for e in events)
+
+
+def test_two_different_balls_are_not_joined_into_one_basket():
+    # IMG_5320: a bit of rim mistaken for a ball sits above the rim, while the
+    # real ball comes up from below the hoop and falls back down. Each piece
+    # looks like half a basket; joined into one path they would look like one.
+    detector = ScoringEventDetector()
+    rim_bit = ((58, 34), 0.45)
+    frames = [[rim_bit], [rim_bit], [rim_bit],
+              [((50, 90), 0.8)], [((50, 80), 0.8)], [((50, 70), 0.8)],
+              [((50, 60), 0.8)], [((50, 55), 0.8)], [((50, 58), 0.8)],
+              [((50, 62), 0.8)], [((50, 66), 0.8)]]
+    for i, f in enumerate(frames):
+        assert detector.update(i, i * 0.03, balls_frame(*f)) is None

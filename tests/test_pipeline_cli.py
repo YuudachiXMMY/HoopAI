@@ -147,7 +147,7 @@ def test_main_scans_events_and_exports_clip_without_video_or_weights(tmp_path, m
 
     detections = iter(
         {"ball": {"center": (50, y), "confidence": 0.9}, "hoop": {"box": [40, 40, 60, 60]}}
-        for y in (10, 20, 30, 50)
+        for y in (30, 35, 40, 50)  # above the rim (y < 40-43), then through it
     )
 
     detector_instances = []
@@ -223,7 +223,7 @@ def test_main_threads_a_non_default_min_downward_frames_to_the_detector(tmp_path
 
     detections = iter(
         {"ball": {"center": (50, y), "confidence": 0.9}, "hoop": {"box": [40, 40, 60, 60]}}
-        for y in (35, 50)  # above the rim (y < 40), then through it
+        for y in (40, 49)  # at the rim (counts as above), then through it
     )
     monkeypatch.setattr(
         hoopal,

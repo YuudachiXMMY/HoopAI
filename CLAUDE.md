@@ -30,7 +30,7 @@ Four pipeline stages, one-way data flow:
 ingest.frame_extractor.extract_frames(video, sample_every_n)
     → yield (frame_index, timestamp_seconds, frame)
 detect.basket_detector.BasketDetector.detect(frame)
-    → {"ball": det|None, "hoop": det|None, "hoops": [det, ...], "frame_shape": (h, w)}
+    → {"ball": det|None, "balls": [det, ...], "hoop": det|None, "hoops": [det, ...], "frame_shape": (h, w)}
 events.scoring_event.ScoringEventDetector.update(frame_index, timestamp, detection)
     → ScoringEvent | None   (on a hit it is also appended to .events)
 clips.clip_exporter.export_clips(video, events, output_dir, pre_roll, post_roll, timeout)
@@ -93,7 +93,10 @@ python scripts/build_dataset.py --help
    occluded or out of frame. When several hoops are in view (`"hoops"`, most confident first; `"hoop"` is
    just `hoops[0]`), the ball counts if it goes through **any** of them — the game hoop is often not the most
    confident one. That also means a ball dropping past a side hoop in the picture can score; picking out
-   the game hoops is the open part of issue 15.
+   the game hoops is the open part of issue 15. Balls work the same way (`"balls"`): scoring follows each
+   ball separately (`_Track`), joining detections only if they are within `_MAX_STEP` (0.75) hoop widths
+   per video frame, and forgets a ball unseen for `_TRACK_LOST_FRAMES` (15). Without that, a second ball
+   on the floor or a bit of rim mistaken for a ball gets stitched onto the real shot's path.
 
 5. **`data=` must be an absolute path when training** — all four YAML files write `train: train/images`
    and set no `path:`, so the dataset root is taken from the parent directory of the `data=` argument.
