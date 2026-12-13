@@ -1,23 +1,36 @@
 import { useState } from "react"
 import { downloadClip, getApiError } from "../api"
+import { ClipNameEditor } from "../components/ClipNameEditor"
 import { ClipPlayer } from "../components/ClipPlayer"
 import { ComingSoonBadge } from "../components/ComingSoon"
 import { EmptyState } from "../components/EmptyState"
 import { Icon } from "../icons"
-import type { JobResult } from "../types"
+import type { ClipInfo, JobResult } from "../types"
 
 const tones = ["orange", "blue", "green", "gold", "navy", "red"]
 
-type Clip = { jobId: string; clipName: string; basketCount: number }
+type Clip = ClipInfo & { jobId: string; basketCount: number }
 
 export function HighlightsView({ jobs, loading }: { jobs: JobResult[]; loading: boolean }) {
   const [error, setError] = useState("")
   const [playing, setPlaying] = useState<Clip | null>(null)
   const [newestFirst, setNewestFirst] = useState(true)
+  // Clip names come back fresh from the server on rename (see
+  // ClipNameEditor), but `jobs` is owned by Dashboard's poll/cache and won't
+  // reflect it until its next refetch — so renames are applied here, keyed
+  // by clip id, until that catches up.
+  const [renamedNames, setRenamedNames] = useState<Record<string, string>>({})
 
   let clips: Clip[] = jobs
     .filter((job) => job.status === "done")
-    .flatMap((job) => job.clips.map((clipName) => ({ jobId: job.job_id, clipName, basketCount: job.basket_count })))
+    .flatMap((job) =>
+      job.clips.map((clip) => ({
+        ...clip,
+        display_name: renamedNames[clip.id] ?? clip.display_name,
+        jobId: job.job_id,
+        basketCount: job.basket_count,
+      })),
+    )
   if (!newestFirst) clips = [...clips].reverse()
 
   return (
@@ -60,17 +73,24 @@ export function HighlightsView({ jobs, loading }: { jobs: JobResult[]; loading: 
 
       <section className="highlight-grid">
         {clips.map((clip, index) => (
-          <article className="highlight-card" key={`${clip.jobId}-${clip.clipName}`}>
+          <article className="highlight-card" key={clip.id}>
             <div className={`highlight-preview highlight-${tones[index % tones.length]}`}>
               <span className="court-line" />
-              <button aria-label={`Play ${clip.clipName}`} onClick={() => setPlaying(clip)}>
+              <button aria-label={`Play ${clip.display_name}`} onClick={() => setPlaying(clip)}>
                 <Icon name="play" size={18} />
               </button>
               <span className="clip-number">CLIP {String(index + 1).padStart(2, "0")}</span>
             </div>
             <div className="highlight-copy">
               <div>
-                <h3>{clip.clipName}</h3>
+                <h3>
+                  <ClipNameEditor
+                    clip={clip}
+                    onRenamed={(updated) =>
+                      setRenamedNames((current) => ({ ...current, [updated.id]: updated.display_name }))
+                    }
+                  />
+                </h3>
                 <p>Job {clip.jobId.slice(0, 8)}</p>
               </div>
             </div>
@@ -79,7 +99,7 @@ export function HighlightsView({ jobs, loading }: { jobs: JobResult[]; loading: 
               <strong>{clip.basketCount}</strong>
               <button
                 onClick={() =>
-                  downloadClip(clip.jobId, clip.clipName).catch((err) =>
+                  downloadClip(clip.jobId, clip.filename).catch((err) =>
                     setError(getApiError(err, "Could not download this clip.")),
                   )
                 }
@@ -91,7 +111,7 @@ export function HighlightsView({ jobs, loading }: { jobs: JobResult[]; loading: 
         ))}
       </section>
 
-      {playing && <ClipPlayer jobId={playing.jobId} clipName={playing.clipName} onClose={() => setPlaying(null)} />}
+      {playing && <ClipPlayer jobId={playing.jobId} clipName={playing.filename} onClose={() => setPlaying(null)} />}
     </div>
   )
 }
