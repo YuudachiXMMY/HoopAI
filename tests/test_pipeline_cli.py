@@ -192,7 +192,7 @@ def test_main_threads_a_non_default_min_downward_frames_to_the_detector(tmp_path
     """`--min-downward-frames` must reach `ScoringEventDetector` as the value
     actually passed, not merely coincide with its own default (2).
 
-    Two descending, hoop-overlapping ball frames are only enough to satisfy
+    Two descending ball frames that pass through the hoop are only enough to satisfy
     `_is_moving_down()` when `min_downward_frames=1` — the default of 2 would
     need a third frame this test never provides. A pass here is possible only
     if `--min-downward-frames 1` was genuinely threaded through, not dropped
@@ -223,7 +223,7 @@ def test_main_threads_a_non_default_min_downward_frames_to_the_detector(tmp_path
 
     detections = iter(
         {"ball": {"center": (50, y), "confidence": 0.9}, "hoop": {"box": [40, 40, 60, 60]}}
-        for y in (40, 50)
+        for y in (35, 50)  # above the rim (y < 40), then through it
     )
     monkeypatch.setattr(
         hoopal,

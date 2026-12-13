@@ -82,14 +82,16 @@ python scripts/build_dataset.py --help
    `min_downward_frames` accordingly, otherwise the required run of descending frames is never reached
    and everything is missed.
 
-3. **`_box_overlap`'s `margin=1.4` is not configurable** — it is hardcoded as a function default
-   parameter in `events/scoring_event.py`, not a constructor parameter of `ScoringEventDetector`.
-   Tuning the false-positive rate requires a source change.
+3. **A basket means the ball goes *through* the rim, and the thresholds are hardcoded** — the ball must
+   be seen above a hoop (`_above_rim`, `margin=1.4` sideways) and later be inside that hoop's width and
+   past `_THROUGH_FRACTION` (0.4) of its box height (`_below_rim`), while moving down. Both live in
+   `events/scoring_event.py`, not on `ScoringEventDetector`, so tuning them requires a source change.
+   A rim-out that falls just outside the rim can still pass in a side-on 2D view (IMG_5369 at 17.8 s).
 
 4. **Scoring requires ball and hoop visible in the same frame** — `ScoringEventDetector.update` returns
    immediately if there is no ball or no hoop. No events are produced for any stretch where the hoop is
    occluded or out of frame. When several hoops are in view (`"hoops"`, most confident first; `"hoop"` is
-   just `hoops[0]`), the ball counts if it is inside **any** of them — the game hoop is often not the most
+   just `hoops[0]`), the ball counts if it goes through **any** of them — the game hoop is often not the most
    confident one. That also means a ball dropping past a side hoop in the picture can score; picking out
    the game hoops is the open part of issue 15.
 
@@ -129,7 +131,7 @@ No linter / formatter / pre-commit hook. The existing conventions:
 
 - First line of a module docstring is the module path, the next line its responsibility
 - Public functions carry type annotations; those returning a `dict` describe its structure in the docstring
-- Private helpers use a single leading underscore (`_box_overlap`, `_check_ffmpeg`)
+- Private helpers use a single leading underscore (`_below_rim`, `_check_ffmpeg`)
 - Paths use `pathlib.Path`
 - Status output uses `print`, indented by two spaces (`  Video : ...`) — no `logging`
 - Structured data uses `@dataclass`
@@ -142,7 +144,7 @@ No linter / formatter / pre-commit hook. The existing conventions:
 without updating the tests) was fixed by `fix(auth): mark local accounts verified when outbound email
 is disabled`.
 
-`events/scoring_event.py` (`_box_overlap`, `ScoringEventDetector`) is covered by
+`events/scoring_event.py` (`ScoringEventDetector` and its rim helpers) is covered by
 `tests/test_scoring_event.py`, and `hoopal.py`'s `main()` end to end by `tests/test_pipeline_cli.py`.
 `ingest/frame_extractor.py`, `detect/basket_detector.py` and `clips/clip_exporter.py` still have no
 dedicated tests — the latter two need `cv2.VideoCapture`/`YOLO`/`subprocess.run` mocked to avoid

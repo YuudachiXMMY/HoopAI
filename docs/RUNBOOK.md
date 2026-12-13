@@ -403,7 +403,7 @@ Check in descending order of likelihood:
 
 ### Too many false positives (scoring judgment is off)
 
-1. **`margin` is too wide** — `_box_overlap(margin=1.4)` in `events/scoring_event.py` enlarges the hoop region by 1.4×, so a rim-out can be counted as a basket. The value is hardcoded and requires a source change; lowering it also lowers recall.
+1. **The ball fell just outside the rim** — a basket needs the ball seen above the hoop, then inside the hoop's width and below `_THROUGH_FRACTION` (0.4) of the hoop box, in `events/scoring_event.py`. From a side-on camera a rim-out that drops just in front of or beside the rim looks the same in 2D and can still count. The values are hardcoded; raising `_THROUGH_FRACTION` is stricter but can also miss real baskets.
 2. **The downward-frame requirement is too low** — raise `--min-downward-frames` (default `2` via `hoopal.py`/`HOOPAI_MIN_DOWNWARD_FRAMES`; `3` is only `ScoringEventDetector`'s own bare constructor default) to require a longer descending trajectory.
 3. **Only the ball center is considered** — the check only tests whether the ball's center point falls inside the enlarged box, ignoring the ball's diameter, so a small ball far from the camera is easier to misjudge.
 
@@ -423,8 +423,8 @@ Check in descending order of likelihood:
 | A relative `project=` resolves to different locations per ultralytics version; the old directory still holds the 2-epoch checkpoints | `cp`-ing from the old path silently deploys the old weights | `runs/detect/data/models/` and `data/models/`, [§2](#weight-output-path-use-an-absolute-project) |
 | Class indices are hardcoded and the model's actual class names are never verified | Swapping in a model with a different class order fails silently | `ModelClass` in `detect/basket_detector.py` |
 | Weight loading goes through pickle with no signature; the checksum must be passed by hand, and there is a TOCTOU window between verification and loading | A `.pt` from an uncontrolled source executes arbitrary code on load | `BasketDetector.__init__` in `detect/basket_detector.py` |
-| `_box_overlap`'s `margin` is not configurable | Tuning the false-positive rate requires a source change | `_box_overlap` in `events/scoring_event.py` |
-| Scoring regressions exist for `_box_overlap` and `ScoringEventDetector` | Run `python -m pytest tests/test_scoring_event.py` | `tests/test_scoring_event.py` |
+| The rim thresholds (`_THROUGH_FRACTION`, `_above_rim`'s `margin`) are not configurable | Tuning the false-positive rate requires a source change | `events/scoring_event.py` |
+| Scoring regressions exist for `ScoringEventDetector` and its rim checks | Run `python -m pytest tests/test_scoring_event.py` | `tests/test_scoring_event.py` |
 | `tqdm` is a dependency but unused | No progress bar, so long videos give no feedback | `requirements.txt` |
 | No logging, everything goes through `print` | Cannot filter by level or retain run records | Whole repository |
 
@@ -433,6 +433,6 @@ Check in descending order of likelihood:
 This project has no alerting and no on-call rotation. For long-term maintenance, in order of payoff:
 
 1. Finish the interrupted model training and record verified metrics — directly targets missed baskets
-2. Expand the existing scoring regression tests in `tests/test_scoring_event.py` for `_box_overlap` and `ScoringEventDetector`
+2. Expand the existing scoring regression tests in `tests/test_scoring_event.py` for `ScoringEventDetector` and its rim checks
 3. In `BasketDetector.__init__`, compare the loaded `self.model.names` against `['basketball', 'hoop']` and raise on a mismatch — eliminates the "swapping models silently swaps ball and hoop" trap entirely, which is more reliable than a documentation warning
 4. Replace `print` with `logging` and wire up the `tqdm` progress bar

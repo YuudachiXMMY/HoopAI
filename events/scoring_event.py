@@ -1,7 +1,8 @@
 """
 events/scoring_event.py
-Detects made baskets by checking if the ball enters the detected hoop region.
-Works on any camera angle since it uses the actual hoop location.
+Detects made baskets by checking that the ball passes down through a detected hoop:
+seen above the rim, then below it inside the hoop. Works on any camera angle since
+it uses the actual hoop location.
 """
 
 from collections import deque
@@ -18,6 +19,11 @@ HistoryEntry = Tuple[int, float, Optional[Point], float]
 # must stay below it — see the bound check in `ScoringEventDetector.__init__`.
 _HISTORY_MAXLEN = 30
 
+# How far down the hoop box the ball's center must get to count as through the
+# rim. Hoop boxes cover the rim *and* the net, so the rim sits in the top part of
+# the box; 0.4 puts the line just below the rim, inside the net.
+_THROUGH_FRACTION = 0.4
+
 
 @dataclass
 class ScoringEvent:
@@ -27,15 +33,19 @@ class ScoringEvent:
     ball_center: Point
 
 
-def _box_overlap(ball_center: Point, hoop_box: List[int], margin: float = 1.4) -> bool:
-    """Check if ball center is inside hoop box (with margin for near-misses)."""
+def _below_rim(ball_center: Point, hoop_box: List[int]) -> bool:
+    """Ball center is inside the hoop's own width and past the rim, into the net."""
     cx, cy = ball_center
     x1, y1, x2, y2 = hoop_box
-    w = (x2 - x1) * margin
-    h = (y2 - y1) * margin
-    mx = (x1 + x2) / 2
-    my = (y1 + y2) / 2
-    return abs(cx - mx) < w / 2 and abs(cy - my) < h / 2
+    return x1 <= cx <= x2 and cy > y1 + (y2 - y1) * _THROUGH_FRACTION
+
+
+def _above_rim(ball_center: Point, hoop_box: List[int], margin: float = 1.4) -> bool:
+    """Ball center is above the top of the hoop box and roughly over it."""
+    cx, cy = ball_center
+    x1, y1, x2, _ = hoop_box
+    half_w = (x2 - x1) * margin / 2
+    return cy < y1 and abs(cx - (x1 + x2) / 2) < half_w
 
 
 class ScoringEventDetector:
@@ -99,10 +109,18 @@ class ScoringEventDetector:
         if ball is None or not hoops:
             return None
 
-        # Ball must be inside a hoop region and moving downward. Any hoop counts:
-        # the most confident one is often a side hoop, not the game hoop.
-        in_a_hoop = any(_box_overlap(ball["center"], h["box"]) for h in hoops)
-        if in_a_hoop and self._is_moving_down():
+        # The ball must go *through* a hoop: now below its rim, and seen above
+        # that same rim earlier in the history, while moving down. Only being
+        # near the rim is not enough - shots off the backboard or rim come
+        # down next to it without ever dropping in (IMG_5369 at 30.8 s).
+        # Any hoop counts: the most confident one is often a side hoop.
+        earlier = [e[2] for e in list(self._history)[:-1] if e[2] is not None]
+        went_through = any(
+            _below_rim(ball["center"], h["box"])
+            and any(_above_rim(c, h["box"]) for c in earlier)
+            for h in hoops
+        )
+        if went_through and self._is_moving_down():
             event = ScoringEvent(
                 frame_index=frame_index,
                 timestamp_seconds=timestamp,

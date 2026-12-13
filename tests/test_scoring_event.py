@@ -27,13 +27,14 @@ def test_requires_descending_trajectory():
 
 def test_emits_event_when_descending_ball_overlaps_hoop():
     detector = ScoringEventDetector()
-    for i, y in enumerate((30, 35, 40)):
+    # Above the rim (hoop top is y=40), then through it into the net.
+    for i, y in enumerate((30, 35, 45)):
         assert detector.update(i, float(i), detection(y)) is None
-    event = detector.update(3, 3.0, detection(45))
+    event = detector.update(3, 3.0, detection(55))
     assert event is detector.events[0]
     assert (event.frame_index, event.timestamp_seconds) == (3, 3.0)
     assert event.confidence == 0.87
-    assert event.ball_center == (50, 45)
+    assert event.ball_center == (50, 55)
 
 
 def test_ball_must_overlap_hoop_region():
@@ -56,9 +57,9 @@ def test_cooldown_boundary_allows_event_at_exact_limit():
     detector = ScoringEventDetector(cooldown_seconds=3.0)
     detector._last_event_ts = 0.0
     # Prime trajectory history, then test at exactly the cooldown boundary.
-    for frame, y in enumerate((30, 35, 40)):
+    for frame, y in enumerate((30, 35, 45)):
         detector.update(frame, float(frame), detection(y))
-    result = detector.update(3, 3.0, detection(45))
+    result = detector.update(3, 3.0, detection(55))
     assert result is not None
     assert result.timestamp_seconds == 3.0
     assert len(detector.events) == 1
@@ -87,11 +88,11 @@ def test_min_downward_frames_at_or_above_the_history_window_is_rejected(bad_valu
 def test_cooldown_suppresses_prior_frames_until_exact_boundary():
     detector = ScoringEventDetector(cooldown_seconds=3.0)
     detector._last_event_ts = 0.0
-    for frame, timestamp, y in ((0, 1.0, 30), (1, 2.0, 35), (2, 2.9, 40)):
+    for frame, timestamp, y in ((0, 1.0, 30), (1, 2.0, 35), (2, 2.9, 45)):
         assert detector.update(frame, timestamp, detection(y)) is None
     assert detector.events == []
 
-    event = detector.update(3, 3.0, detection(45))
+    event = detector.update(3, 3.0, detection(55))
     assert event is detector.events[0]
     assert event.timestamp_seconds == 3.0
     assert len(detector.events) == 1
@@ -116,7 +117,7 @@ def test_basket_in_a_less_confident_hoop_still_counts():
     detector = ScoringEventDetector()
     hoops = [SIDE_HOOP, GAME_HOOP]  # most confident first, as the detector returns them
     events = [detector.update(i, i * 0.1, with_hoops(y, hoops))
-              for i, y in enumerate((35, 40, 45, 50))]
+              for i, y in enumerate((30, 35, 45, 55))]
     assert events[-1] is not None
     assert len(detector.events) == 1
 
@@ -140,4 +141,30 @@ def test_hoops_list_takes_precedence_over_single_hoop():
     for i, y in enumerate((35, 40, 45, 50)):
         d = with_hoops(y, [SIDE_HOOP])
         d["hoop"] = GAME_HOOP
+        assert detector.update(i, i * 0.1, d) is None
+
+
+# A ball has to go *through* the rim, not just come down near it (IMG_5369).
+
+def test_ball_that_never_drops_below_the_rim_does_not_count():
+    # Off the backboard: comes down onto the rim and bounces away (30.8 s).
+    detector = ScoringEventDetector()
+    for i, y in enumerate((20, 25, 30, 35, 39, 41, 43, 45)):
+        assert detector.update(i, i * 0.1, detection(y)) is None
+
+
+def test_ball_already_below_the_rim_without_coming_from_above_does_not_count():
+    # A rebound or pass falling through the net area from the side, never
+    # seen above the rim, is not a made basket.
+    detector = ScoringEventDetector()
+    for i, y in enumerate((50, 52, 54, 56, 58)):
+        assert detector.update(i, i * 0.1, detection(y)) is None
+
+
+def test_ball_through_the_rim_but_outside_the_hoop_width_does_not_count():
+    detector = ScoringEventDetector()
+    path = [(50, 30), (50, 35), (70, 45), (70, 55)]  # drifts past the right edge (x2=60)
+    for i, (x, y) in enumerate(path):
+        d = detection(y)
+        d["ball"]["center"] = (x, y)
         assert detector.update(i, i * 0.1, d) is None
