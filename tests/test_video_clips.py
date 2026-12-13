@@ -90,6 +90,55 @@ def test_re_fetching_results_does_not_duplicate_or_reset_clips(client, make_user
     assert second["clips"][0]["display_name"] == "My favorite dunk"
 
 
+def test_concurrent_requests_do_not_duplicate_or_crash_on_sync(client, make_user):
+    """Genuinely overlapping GET /video/results/{job_id} requests against a
+    job whose clips were just dropped on disk, with no `clips` rows yet, must
+    not duplicate a row or 500 — this is the actual race `_sync_clips`'s
+    `INSERT OR IGNORE` (see its comment in video.py) exists to survive.
+    `test_re_fetching_results_does_not_duplicate_or_reset_clips` above calls
+    the same endpoint twice *sequentially*: by the second call every filename
+    is already `known`, so it never reaches the insert statement at all and
+    would not catch a regression back to a plain `INSERT`. This drives real
+    concurrent requests (via a barrier, to maximize the chance they overlap)
+    instead.
+    """
+    import threading
+
+    from backend.database import connection
+
+    _, token = make_user()
+    job_id = _upload(client, token).json()["job_id"]
+    clip_names = [f"basket_{i:03d}.mp4" for i in range(5)]
+    _finish_job_with_clips(job_id, clip_names)
+
+    thread_count = 8
+    barrier = threading.Barrier(thread_count)
+    statuses: list[int] = [0] * thread_count
+    errors: list[BaseException] = []
+
+    def _fetch(index: int) -> None:
+        try:
+            barrier.wait()
+            response = client.get(f"/video/results/{job_id}", headers=auth(token))
+            statuses[index] = response.status_code
+        except BaseException as exc:  # noqa: BLE001 - surfaced via `errors` below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_fetch, args=(i,)) for i in range(thread_count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert not errors
+    assert all(status == 200 for status in statuses)
+
+    with connection() as conn:
+        rows = conn.execute("SELECT filename FROM clips WHERE job_id = ?", (job_id,)).fetchall()
+    filenames = [row["filename"] for row in rows]
+    assert len(filenames) == len(set(filenames)) == len(clip_names)
+
+
 def test_renaming_a_clip_persists(client, make_user):
     _, token = make_user()
     job_id = _upload(client, token).json()["job_id"]
