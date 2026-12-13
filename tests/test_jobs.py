@@ -8,13 +8,8 @@ surface once a real job ran against real weights and video.
 
 from __future__ import annotations
 
-import subprocess
-
 from backend import config, jobs
-
-
-def _fake_completed(returncode: int = 0) -> subprocess.CompletedProcess:
-    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout="", stderr="")
+from tests.conftest import fake_completed_process
 
 
 def test_run_pipeline_forwards_sample_and_min_downward_frames(tmp_path, monkeypatch):
@@ -26,7 +21,7 @@ def test_run_pipeline_forwards_sample_and_min_downward_frames(tmp_path, monkeypa
 
     def fake_run(argv, **kwargs):
         captured["argv"] = argv
-        return _fake_completed(returncode=0)
+        return fake_completed_process(returncode=0)
 
     monkeypatch.setattr(jobs.subprocess, "run", fake_run)
 
@@ -47,7 +42,7 @@ def test_run_pipeline_passes_job_timeout_seconds_to_subprocess(tmp_path, monkeyp
 
     def fake_run(argv, **kwargs):
         captured["timeout"] = kwargs.get("timeout")
-        return _fake_completed(returncode=0)
+        return fake_completed_process(returncode=0)
 
     monkeypatch.setattr(jobs.subprocess, "run", fake_run)
 
@@ -62,7 +57,7 @@ def test_run_pipeline_reports_error_status_on_nonzero_exit(tmp_path, monkeypatch
     error rather than swallowed as a successful, zero-basket run."""
     statuses = []
     monkeypatch.setattr(jobs, "_set_status", lambda job_id, status, **f: statuses.append((status, f)))
-    monkeypatch.setattr(jobs.subprocess, "run", lambda argv, **kwargs: _fake_completed(returncode=1))
+    monkeypatch.setattr(jobs.subprocess, "run", lambda argv, **kwargs: fake_completed_process(returncode=1))
 
     jobs._run_pipeline("job-1", "input.mp4", str(tmp_path))
 
