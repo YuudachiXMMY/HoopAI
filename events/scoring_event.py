@@ -83,7 +83,10 @@ class ScoringEventDetector:
         detection: dict,
     ) -> Optional[ScoringEvent]:
         ball = detection.get("ball")
-        hoop = detection.get("hoop")
+        # "hoops" lists every hoop in view; older callers pass only "hoop".
+        hoops = detection.get("hoops")
+        if hoops is None:
+            hoops = [detection["hoop"]] if detection.get("hoop") else []
         center = ball["center"] if ball else None
         conf = ball["confidence"] if ball else 0.0
 
@@ -93,11 +96,13 @@ class ScoringEventDetector:
             return None
 
         # Need both ball and hoop visible
-        if ball is None or hoop is None:
+        if ball is None or not hoops:
             return None
 
-        # Ball must be inside the hoop region and moving downward
-        if _box_overlap(ball["center"], hoop["box"]) and self._is_moving_down():
+        # Ball must be inside a hoop region and moving downward. Any hoop counts:
+        # the most confident one is often a side hoop, not the game hoop.
+        in_a_hoop = any(_box_overlap(ball["center"], h["box"]) for h in hoops)
+        if in_a_hoop and self._is_moving_down():
             event = ScoringEvent(
                 frame_index=frame_index,
                 timestamp_seconds=timestamp,
