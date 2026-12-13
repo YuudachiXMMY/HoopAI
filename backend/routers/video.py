@@ -23,7 +23,9 @@ is the bug, re-introduced.
 from __future__ import annotations
 
 import logging
+import sqlite3
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
@@ -44,11 +46,18 @@ class UploadAccepted(BaseModel):
     status: str
 
 
+class ClipInfo(BaseModel):
+    id: str
+    filename: str
+    display_name: str
+    sequence: int
+
+
 class JobResult(BaseModel):
     job_id: str
     status: str
     basket_count: int
-    clips: list[str]
+    clips: list[ClipInfo]
     error: str | None
     queue_position: int | None = None  # only set when status is 'pending'
 
@@ -214,13 +223,65 @@ def _queue_position(job_id: str) -> int | None:
     return row["n"] + 1 if row else None
 
 
+def _sync_clips(conn: sqlite3.Connection, job: sqlite3.Row) -> list[ClipInfo]:
+    """Ensure every clip file on disk has a row in `clips`, then return them all.
+
+    The pipeline worker has no DB access of its own (see jobs.py), so a clip
+    file does not get a durable identity — and so cannot be renamed — until
+    something that already holds a connection discovers it. This is that
+    discovery point: called from every read of a finished job's clips, it is
+    idempotent (a filename already known keeps its row, including any rename)
+    and assigns new filenames the next sequence number after however many this
+    job already has.
+    """
+    existing = conn.execute(
+        "SELECT * FROM clips WHERE job_id = ? ORDER BY sequence", (job["id"],)
+    ).fetchall()
+    known = {row["filename"] for row in existing}
+    next_sequence = max((row["sequence"] for row in existing), default=0) + 1
+
+    try:
+        upload_time = datetime.strptime(str(job["created_at"]), "%Y-%m-%d %H:%M:%S")
+        timestamp_label = upload_time.strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        timestamp_label = str(job["created_at"])
+
+    on_disk = sorted(path.name for path in Path(job["clips_dir"]).glob("*.mp4"))
+    for filename in on_disk:
+        if filename in known:
+            continue
+        # OR IGNORE, not a plain INSERT: two concurrent requests for the same
+        # just-finished job (e.g. useJobDetails' poll and GameDetailView's own
+        # fetch, in two tabs) can both see this filename as unknown and both
+        # reach here. A plain INSERT would have the loser raise
+        # sqlite3.IntegrityError against the UNIQUE(job_id, filename)
+        # constraint — rolled back by connection() and re-raised as an
+        # uncaught 500 for an otherwise-legitimate request. OR IGNORE makes
+        # the loser a no-op instead; the trailing SELECT below picks up
+        # whichever row actually won.
+        conn.execute(
+            "INSERT OR IGNORE INTO clips (id, job_id, filename, display_name, sequence) VALUES (?, ?, ?, ?, ?)",
+            (str(uuid.uuid4()), job["id"], filename, f"{timestamp_label} #{next_sequence}", next_sequence),
+        )
+        next_sequence += 1
+
+    rows = conn.execute(
+        "SELECT * FROM clips WHERE job_id = ? ORDER BY sequence", (job["id"],)
+    ).fetchall()
+    return [
+        ClipInfo(id=row["id"], filename=row["filename"], display_name=row["display_name"], sequence=row["sequence"])
+        for row in rows
+    ]
+
+
 @router.get("/results/{job_id}", response_model=JobResult)
 def get_results(job_id: str, user_id: CurrentUser) -> JobResult:
     job = _load_owned_job(job_id, user_id)
 
-    clips: list[str] = []
+    clips: list[ClipInfo] = []
     if job["status"] == "done" and job["clips_dir"]:
-        clips = sorted(path.name for path in Path(job["clips_dir"]).glob("*.mp4"))
+        with connection() as conn:
+            clips = _sync_clips(conn, job)
 
     queue_position = _queue_position(job_id) if job["status"] == "pending" else None
 
@@ -258,6 +319,63 @@ def download_clip(job_id: str, clip_name: str, user_id: CurrentUser) -> FileResp
     return FileResponse(target, media_type="video/mp4", filename=target.name)
 
 
+class ClipRenameRequest(BaseModel):
+    display_name: str
+
+
+@router.patch("/clips/{clip_id}", response_model=ClipInfo)
+def rename_clip(clip_id: str, body: ClipRenameRequest, user_id: CurrentUser) -> ClipInfo:
+    """Rename a clip the caller owns.
+
+    Ownership is checked by joining through `jobs` rather than trusting the
+    clip id alone — same reasoning as `_load_owned_job`: an unguessable id is
+    not an access control, and a 404 here must not reveal whether the id
+    belongs to someone else or doesn't exist at all.
+    """
+    display_name = body.display_name.strip()
+    if not display_name:
+        # Literal 422, not `status.HTTP_422_UNPROCESSABLE_ENTITY`: Starlette
+        # renamed that constant too (see the 413 comment in _store_upload
+        # above for the same trap with the same fix).
+        raise HTTPException(status_code=422, detail="Name cannot be empty.")
+    if len(display_name) > 200:
+        raise HTTPException(status_code=422, detail="Name is too long.")
+
+    with connection() as conn:
+        row = conn.execute(
+            """
+            SELECT clips.* FROM clips
+            JOIN jobs ON jobs.id = clips.job_id
+            WHERE clips.id = ? AND jobs.user_id = ?
+            """,
+            (clip_id, user_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Clip not found.")
+
+        conn.execute("UPDATE clips SET display_name = ? WHERE id = ?", (display_name, clip_id))
+
+    return ClipInfo(id=clip_id, filename=row["filename"], display_name=display_name, sequence=row["sequence"])
+
+
+def _bare_job_result(row: sqlite3.Row) -> JobResult:
+    """A JobResult from a jobs row alone, with no clip listing.
+
+    Used wherever a job appears as a *member* of something (the jobs list, a
+    game summary) rather than as the thing being inspected directly — clips
+    are only ever globbed/synced by `get_results`, on purpose: doing it here
+    too would mean every `/video/jobs` and `/video/games` poll re-globs every
+    finished job's clips_dir for data the caller didn't ask for.
+    """
+    return JobResult(
+        job_id=row["id"],
+        status=row["status"],
+        basket_count=row["basket_count"],
+        clips=[],
+        error=row["error"],
+    )
+
+
 @router.get("/jobs", response_model=list[JobResult])
 def list_jobs(user_id: CurrentUser) -> list[JobResult]:
     """This user's jobs, newest first."""
@@ -267,13 +385,215 @@ def list_jobs(user_id: CurrentUser) -> list[JobResult]:
             (user_id,),
         ).fetchall()
 
-    return [
-        JobResult(
-            job_id=row["id"],
-            status=row["status"],
-            basket_count=row["basket_count"],
-            clips=[],
-            error=row["error"],
+    return [_bare_job_result(row) for row in rows]
+
+
+class GameSummary(BaseModel):
+    game_id: str
+    is_group: bool
+    jobs: list[JobResult]
+    basket_count: int
+    status: str
+    created_at: str
+
+
+def _placeholders(count: int) -> str:
+    """`?,?,?` for an `IN (...)` clause of `count` bound parameters.
+
+    Only ever fed a literal count, never a value — the values themselves are
+    always bound separately, never interpolated into the SQL text.
+    """
+    return ",".join("?" * count)
+
+
+def _aggregate_status(members: list[sqlite3.Row]) -> str:
+    """One status for a group of jobs: the least-finished member wins.
+
+    A merged game should read as still-processing for as long as any of its
+    videos is, and as errored if any of them failed — "done" only once every
+    member actually is.
+    """
+    statuses = {row["status"] for row in members}
+    for candidate in ("error", "processing", "pending"):
+        if candidate in statuses:
+            return candidate
+    return "done"
+
+
+def _game_summary(game_id: str, is_group: bool, members: list[sqlite3.Row]) -> GameSummary:
+    return GameSummary(
+        game_id=game_id,
+        is_group=is_group,
+        jobs=[_bare_job_result(row) for row in members],
+        basket_count=sum(row["basket_count"] for row in members),
+        status=_aggregate_status(members),
+        created_at=str(min(row["created_at"] for row in members)),
+    )
+
+
+@router.get("/games", response_model=list[GameSummary])
+def list_games(user_id: CurrentUser) -> list[GameSummary]:
+    """This user's games, newest first: one row per standalone job or merged group."""
+    with connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
+            (user_id,),
+        ).fetchall()
+
+    groups: dict[str, list[sqlite3.Row]] = {}
+    order: list[str] = []
+    for row in rows:
+        key = row["group_id"] or row["id"]
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(row)
+
+    return [_game_summary(key, groups[key][0]["group_id"] is not None, groups[key]) for key in order]
+
+
+class MergeRequest(BaseModel):
+    job_ids: list[str]
+
+
+@router.post("/games/merge", response_model=GameSummary, status_code=status.HTTP_201_CREATED)
+def merge_games(body: MergeRequest, user_id: CurrentUser) -> GameSummary:
+    """Merge several games into one.
+
+    Merging a game that is already part of a group pulls in that group's
+    *other* members too, not just the id the caller passed — otherwise merging
+    A (already grouped with B) into C would silently strand B in a
+    now-orphaned group of one.
+    """
+    job_ids = list(dict.fromkeys(body.job_ids))
+    if len(job_ids) < 2:
+        raise HTTPException(status_code=422, detail="Select at least two games to merge.")
+    # No one legitimately has more jobs than this ceiling (see MAX_JOBS_PER_USER
+    # in upload_video), so a list past it is a hostile request, not a real one.
+    # Unbounded, `len(job_ids)` drives the size of the `IN (...)` clause below —
+    # sqlite3 raises an uncaught OperationalError ("too many SQL variables")
+    # well before that, turning an oversized body into a 500.
+    if len(job_ids) > config.MAX_JOBS_PER_USER:
+        raise HTTPException(status_code=422, detail="Too many games selected to merge at once.")
+
+    with connection() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM jobs WHERE user_id = ? AND id IN ({_placeholders(len(job_ids))})",
+            (user_id, *job_ids),
+        ).fetchall()
+        if len(rows) != len(job_ids):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="One or more games were not found.")
+
+        all_job_ids = {row["id"] for row in rows}
+        old_group_ids = {row["group_id"] for row in rows if row["group_id"]}
+        if old_group_ids:
+            extra = conn.execute(
+                f"SELECT id FROM jobs WHERE user_id = ? AND group_id IN ({_placeholders(len(old_group_ids))})",
+                (user_id, *old_group_ids),
+            ).fetchall()
+            all_job_ids.update(row["id"] for row in extra)
+
+        new_group_id = str(uuid.uuid4())
+        conn.execute("INSERT INTO game_groups (id, user_id) VALUES (?, ?)", (new_group_id, user_id))
+
+        member_placeholders = _placeholders(len(all_job_ids))
+        conn.execute(
+            f"UPDATE jobs SET group_id = ? WHERE user_id = ? AND id IN ({member_placeholders})",
+            (new_group_id, user_id, *all_job_ids),
         )
-        for row in rows
-    ]
+
+        if old_group_ids:
+            conn.execute(
+                f"DELETE FROM game_groups WHERE user_id = ? AND id IN ({_placeholders(len(old_group_ids))})",
+                (user_id, *old_group_ids),
+            )
+
+        # Redundant with the WHERE user_id = ? gates every write above already
+        # passed through — kept anyway so this read can never silently become
+        # cross-user just because some future code path starts writing
+        # jobs.group_id without that same gate.
+        members = conn.execute(
+            f"SELECT * FROM jobs WHERE user_id = ? AND id IN ({member_placeholders})",
+            (user_id, *all_job_ids),
+        ).fetchall()
+
+    return _game_summary(new_group_id, True, members)
+
+
+class SplitRequest(BaseModel):
+    # `None` (the field omitted) means "dissolve the whole group". An
+    # explicit `[]` is deliberately rejected rather than treated the same
+    # way — see the check below — because the two are not obviously the same
+    # request and silently picking one reading would be a surprise either way.
+    job_ids: list[str] | None = None
+
+
+@router.post("/games/{game_id}/split", response_model=list[GameSummary])
+def split_game(game_id: str, body: SplitRequest, user_id: CurrentUser) -> list[GameSummary]:
+    """Split one or more videos back out of a merged game.
+
+    With `job_ids` given, only those videos are detached and the rest stay
+    merged; omitted, the whole group is dissolved. Either way, a group left
+    with one member is not a group — it dissolves too, same as if it had
+    never been merged.
+    """
+    if body.job_ids is not None:
+        if len(body.job_ids) == 0:
+            raise HTTPException(status_code=422, detail="Select at least one video to split out, or omit job_ids.")
+        if len(body.job_ids) > config.MAX_JOBS_PER_USER:
+            raise HTTPException(status_code=422, detail="Too many videos selected to split at once.")
+
+    with connection() as conn:
+        group = conn.execute(
+            "SELECT * FROM game_groups WHERE id = ? AND user_id = ?", (game_id, user_id)
+        ).fetchone()
+        if group is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Game not found.")
+
+        members = conn.execute(
+            "SELECT * FROM jobs WHERE group_id = ? AND user_id = ?", (game_id, user_id)
+        ).fetchall()
+        member_ids = {row["id"] for row in members}
+
+        if body.job_ids:
+            requested = set(body.job_ids)
+            if not requested <= member_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="One or more games were not found in this group.",
+                )
+            to_detach = requested
+        else:
+            to_detach = member_ids
+
+        conn.execute(
+            f"UPDATE jobs SET group_id = NULL WHERE user_id = ? AND id IN ({_placeholders(len(to_detach))})",
+            (user_id, *to_detach),
+        )
+
+        remaining = conn.execute(
+            "SELECT * FROM jobs WHERE group_id = ? AND user_id = ?", (game_id, user_id)
+        ).fetchall()
+        if len(remaining) <= 1:
+            # A group of one is not a group: the last member dissolves too,
+            # and joins the response as its own standalone game rather than
+            # silently vanishing from it.
+            for row in remaining:
+                conn.execute("UPDATE jobs SET group_id = NULL WHERE id = ?", (row["id"],))
+            conn.execute("DELETE FROM game_groups WHERE id = ?", (game_id,))
+            to_detach = to_detach | {row["id"] for row in remaining}
+            remaining = []
+
+        # See the matching comment in merge_games: redundant with the gates
+        # already applied above, kept so this read can't silently go
+        # cross-user if a future code path ever writes jobs.group_id without
+        # the same user_id check.
+        detached = conn.execute(
+            f"SELECT * FROM jobs WHERE user_id = ? AND id IN ({_placeholders(len(to_detach))})",
+            (user_id, *to_detach),
+        ).fetchall()
+
+    summaries = [_game_summary(row["id"], False, [row]) for row in detached]
+    if remaining:
+        summaries.append(_game_summary(game_id, True, remaining))
+    return summaries
