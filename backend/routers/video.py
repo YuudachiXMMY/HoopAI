@@ -28,9 +28,11 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+from typing import Annotated
+
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend import config, jobs
 from backend.database import connection
@@ -453,7 +455,11 @@ def list_games(user_id: CurrentUser) -> list[GameSummary]:
 
 
 class MergeRequest(BaseModel):
-    job_ids: list[str]
+    # min_length=2 rejects an obviously-too-short request at the schema layer,
+    # before the handler's own post-dedup `len(job_ids) < 2` check (still
+    # needed: two distinct ids that dedup to one — e.g. ["a", "a"] — pass this
+    # schema check but must still 422).
+    job_ids: Annotated[list[str], Field(min_length=2)]
 
 
 @router.post("/games/merge", response_model=GameSummary, status_code=status.HTTP_201_CREATED)
@@ -523,9 +529,12 @@ def merge_games(body: MergeRequest, user_id: CurrentUser) -> GameSummary:
 class SplitRequest(BaseModel):
     # `None` (the field omitted) means "dissolve the whole group". An
     # explicit `[]` is deliberately rejected rather than treated the same
-    # way — see the check below — because the two are not obviously the same
-    # request and silently picking one reading would be a surprise either way.
-    job_ids: list[str] | None = None
+    # way — because the two are not obviously the same request and silently
+    # picking one reading would be a surprise either way. min_length=1 pushes
+    # that rejection to the schema layer; the handler's own `len(...) > ...`
+    # cap check still runs afterward (Field's max can't reference the runtime
+    # `config.MAX_JOBS_PER_USER` value as cleanly as the existing check does).
+    job_ids: Annotated[list[str], Field(min_length=1)] | None = None
 
 
 @router.post("/games/{game_id}/split", response_model=list[GameSummary])
@@ -538,8 +547,8 @@ def split_game(game_id: str, body: SplitRequest, user_id: CurrentUser) -> list[G
     never been merged.
     """
     if body.job_ids is not None:
-        if len(body.job_ids) == 0:
-            raise HTTPException(status_code=422, detail="Select at least one video to split out, or omit job_ids.")
+        # The empty-list case is already rejected by SplitRequest's own
+        # min_length=1 before the handler runs; only the cap needs a check here.
         if len(body.job_ids) > config.MAX_JOBS_PER_USER:
             raise HTTPException(status_code=422, detail="Too many videos selected to split at once.")
 
