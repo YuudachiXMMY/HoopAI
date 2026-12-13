@@ -38,6 +38,14 @@ export function GameDetailView({
         (result): result is PromiseFulfilledResult<readonly [string, JobResult]> => result.status === "fulfilled",
       )
       setDetailsByJobId(Object.fromEntries(fulfilled.map((entry) => entry.value)))
+
+      const rejected = results.filter(
+        (result): result is PromiseRejectedResult => result.status === "rejected",
+      )
+      if (rejected.length) {
+        rejected.forEach((result) => console.error("Failed to load clip details:", result.reason))
+        setError(getApiError(rejected[0].reason, "Could not load some clips."))
+      }
     })
     return () => {
       cancelled = true
@@ -51,6 +59,7 @@ export function GameDetailView({
       await onSplit(jobId ? [jobId] : undefined)
     } catch (err) {
       setError(getApiError(err, "Could not split this game."))
+    } finally {
       setSplitting(null)
     }
   }
