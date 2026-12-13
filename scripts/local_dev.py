@@ -125,7 +125,12 @@ def serve(start_backend: bool, start_frontend: bool) -> int:
             processes.append(subprocess.Popen(args, cwd=REPO_ROOT))
         if start_frontend:
             print("  Frontend : http://localhost:5173")
-            processes.append(subprocess.Popen(FRONTEND_CMD, cwd=FRONTEND_DIR))
+            # npm ships as npm.cmd on Windows, which CreateProcess cannot exec
+            # directly without a shell; POSIX needs no shell for this fixed,
+            # argument-free command.
+            processes.append(
+                subprocess.Popen(FRONTEND_CMD, cwd=FRONTEND_DIR, shell=(sys.platform == "win32"))
+            )
         while True:
             for proc in processes:
                 if proc.poll() is not None:
