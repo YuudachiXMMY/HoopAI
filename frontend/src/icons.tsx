@@ -8,6 +8,7 @@ export type IconName =
   | "clips"
   | "dashboard"
   | "download"
+  | "edit"
   | "film"
   | "help"
   | "location"
@@ -71,6 +72,12 @@ const iconPaths: Record<IconName, React.ReactNode> = {
   download: (
     <>
       <path d="M12 4v11M7.5 11.5 12 16l4.5-4.5M5 20h14" />
+    </>
+  ),
+  edit: (
+    <>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
     </>
   ),
   film: (

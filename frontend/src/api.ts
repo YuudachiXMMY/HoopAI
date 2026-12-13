@@ -1,5 +1,5 @@
 import axios from "axios"
-import type { JobResult } from "./types"
+import type { ClipInfo, GameSummary, JobResult } from "./types"
 
 const apiBaseUrl =
   import.meta.env.VITE_API_BASE_URL ||
@@ -305,4 +305,31 @@ export async function downloadClip(jobId: string, clipName: string): Promise<voi
   } finally {
     URL.revokeObjectURL(url)
   }
+}
+
+export async function renameClip(clipId: string, displayName: string): Promise<ClipInfo> {
+  const response = await api.patch<ClipInfo>(`/video/clips/${encodeURIComponent(clipId)}`, {
+    display_name: displayName,
+  })
+  return response.data
+}
+
+export async function listGames(): Promise<GameSummary[]> {
+  const response = await api.get<GameSummary[]>("/video/games")
+  return response.data
+}
+
+export async function mergeGames(jobIds: string[]): Promise<GameSummary> {
+  const response = await api.post<GameSummary>("/video/games/merge", { job_ids: jobIds })
+  return response.data
+}
+
+// Omitting `jobIds` dissolves the whole group; passing it detaches only those
+// videos and leaves the rest merged. See backend.routers.video.split_game.
+export async function splitGame(gameId: string, jobIds?: string[]): Promise<GameSummary[]> {
+  const response = await api.post<GameSummary[]>(
+    `/video/games/${encodeURIComponent(gameId)}/split`,
+    jobIds ? { job_ids: jobIds } : {},
+  )
+  return response.data
 }

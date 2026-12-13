@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { clearAuthToken, displayNameFromEmail, getApiError, uploadVideo } from "../api"
 import { AccountMenu, ProfileAvatar, type AccountSection } from "../components/AccountMenu"
 import { OnboardingTour } from "../components/OnboardingTour"
+import { useGames } from "../hooks/useGames"
 import { useJobDetails } from "../hooks/useJobDetails"
 import { useJobs } from "../hooks/useJobs"
 import { Icon } from "../icons"
@@ -29,7 +30,8 @@ export function Dashboard({
 }) {
   const { jobs: jobsSummary, loading, error: jobsError, refresh } = useJobs()
   const { jobs, error: detailsError } = useJobDetails(jobsSummary)
-  const error = jobsError || detailsError
+  const { games, loading: gamesLoading, error: gamesError, refresh: refreshGames } = useGames()
+  const error = jobsError || detailsError || gamesError
   const [activeNav, setActiveNav] = useState("Overview")
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const [showOnboarding, setShowOnboarding] = useState(
@@ -55,6 +57,7 @@ export function Dashboard({
       setUploadStatus("success")
       setUploadMessage("Upload complete. We'll process it next — check back on Game footage.")
       refresh()
+      refreshGames()
     } catch (err) {
       setUploadStatus("error")
       setUploadMessage(getApiError(err, "The video could not be uploaded."))
@@ -230,7 +233,12 @@ export function Dashboard({
         ) : activeNav === "Highlights" ? (
           <HighlightsView jobs={jobs} loading={loading} />
         ) : activeNav === "Game footage" ? (
-          <GameFootageView jobs={jobs} loading={loading} onUploadClick={openUploadWorkflow} />
+          <GameFootageView
+            games={games}
+            loading={gamesLoading}
+            onUploadClick={openUploadWorkflow}
+            refresh={refreshGames}
+          />
         ) : (
           <OverviewView
             email={email}

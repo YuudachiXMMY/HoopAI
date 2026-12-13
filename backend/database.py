@@ -81,6 +81,48 @@ def init_db() -> None:
         # jobs accumulates.
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_user ON jobs(user_id, created_at DESC)")
 
+        # Merging several uploaded videos into one "game/event" groups their
+        # jobs under one id; a job with no group is its own standalone game.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS game_groups (
+                id TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            )
+            """
+        )
+
+        # Clips are discovered lazily from clips_dir (see
+        # backend/routers/video.py::_sync_clips) rather than written by the
+        # pipeline worker, which has no DB access of its own. This table is
+        # what makes a clip's display name — and a rename — durable across
+        # that re-discovery, instead of being re-derived from the filename
+        # every time.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS clips (
+                id TEXT PRIMARY KEY,
+                job_id TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (job_id) REFERENCES jobs(id),
+                UNIQUE (job_id, filename)
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_clips_job ON clips(job_id)")
+
+        # A job with no group_id is its own standalone game; same add-if-missing
+        # pattern as the users-table loop below, applied one table early so the
+        # column exists before anything queries it.
+        jobs_existing = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+        if "group_id" not in jobs_existing:
+            conn.execute("ALTER TABLE jobs ADD COLUMN group_id TEXT REFERENCES game_groups(id)")
+
         # A database created before the lockout columns existed still has to
         # work. Doing it here keeps init_db the single schema entry point
         # rather than introducing a migration tool for two columns.
