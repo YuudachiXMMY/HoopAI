@@ -91,8 +91,7 @@ class BasketDetector:
     def detect(self, frame: np.ndarray) -> dict:
         results = self.model(frame, verbose=False)[0]
 
-        ball = None
-        best_ball_conf = 0.0
+        balls = []
         hoops = []
 
         for box in results.boxes:
@@ -108,9 +107,8 @@ class BasketDetector:
                 "center": (int((x1 + x2) / 2), int((y1 + y2) / 2)),
             }
 
-            if cls == ModelClass.BALL and conf > best_ball_conf:
-                best_ball_conf = conf
-                ball = det
+            if cls == ModelClass.BALL:
+                balls.append(det)
             elif cls == ModelClass.HOOP:
                 hoops.append(det)
 
@@ -119,10 +117,14 @@ class BasketDetector:
         # so scoring checks them all (issue 15). "hoop" stays as the single
         # most confident one for callers that only want one.
         hoops.sort(key=lambda d: d["confidence"], reverse=True)
+        # Same for balls: a second ball (on the floor, on the sideline) can be
+        # more confident than the shot. Scoring follows each one separately.
+        balls.sort(key=lambda d: d["confidence"], reverse=True)
         height, width = frame.shape[:2]
 
         return {
-            "ball": ball,
+            "ball": balls[0] if balls else None,
+            "balls": balls,
             "hoop": hoops[0] if hoops else None,
             "hoops": hoops,
             # Native ints, not numpy integers: matches the explicit int() casts

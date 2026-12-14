@@ -73,7 +73,7 @@ existing code follows:
 
 - Every module starts with a triple-quoted docstring whose first line is the module path, followed by a line describing its responsibility
 - Public functions carry type annotations; functions returning a `dict` describe its structure in the docstring
-- Private helpers are prefixed with a single underscore (e.g. `_box_overlap`, `_check_ffmpeg`)
+- Private helpers are prefixed with a single underscore (e.g. `_below_rim`, `_check_ffmpeg`)
 - Use `pathlib.Path` instead of string path concatenation
 - Progress and status go through `print`, indented by two spaces (e.g. `  Video : ...`)
 - Prefer `@dataclass` for structured data (see `ScoringEvent`)
@@ -94,14 +94,14 @@ python -m pytest tests/test_scoring_event.py
 
 Current modules cover authentication, authorization, configuration, CORS,
 email visibility, CLI behavior, scoring events, and upload safety. Scoring
-regression tests for `_box_overlap` and `ScoringEventDetector` are in
+regression tests for `ScoringEventDetector` and its rim checks are in
 `tests/test_scoring_event.py`.
 
 The best places to start (pure logic, no model or video needed, easiest to write):
 
 | Target | Why it is worth testing |
 |--------|-------------------------|
-| `events.scoring_event._box_overlap` | Pure geometry with well-defined inputs and outputs; the `margin` boundary behavior is the main source of false positives |
+| `events.scoring_event._above_rim` / `_below_rim` | Pure geometry with well-defined inputs and outputs; the rim-line and width boundaries are the main source of false positives |
 | `events.scoring_event.ScoringEventDetector` | Can be driven directly with handcrafted `detection` dicts, no real model required; covers the cooldown, downward-frame-count and missing-ball-or-hoop branches |
 | `ingest.frame_extractor.extract_frames` | The three error paths — missing file, undecodable file, fps ≤ 0 — can be asserted directly by exception type (the latter two need `cv2.VideoCapture` mocked) |
 
