@@ -98,10 +98,10 @@ def _iter_sampled_frames(cap, fps: float, sample_every_n: int):
 def get_video_info(video_path: str) -> dict:
     """Return basic metadata about a video file."""
     cap = cv2.VideoCapture(video_path)
-    if not cap.isOpened():
-        raise RuntimeError(f"Could not open video: {video_path}")
-
     try:
+        if not cap.isOpened():
+            raise RuntimeError(f"Could not open video: {video_path}")
+
         info = {
             "fps": cap.get(cv2.CAP_PROP_FPS),
             "frame_count": int(cap.get(cv2.CAP_PROP_FRAME_COUNT)),

@@ -23,6 +23,20 @@ def _fingerprint(out_file: Path):
     try:
         st = out_file.stat()
     except OSError:
+        # Silent by design, unlike _remove_partial's except block below: this
+        # fires on every clip whose output file doesn't exist yet — the
+        # overwhelmingly common case here, not a failure — so logging it would
+        # spam the console on every normal export. _remove_partial's unlink()
+        # only runs after this same check just confirmed the file exists, so
+        # an OSError there is a genuine, rare failure worth naming.
+        #
+        # Deliberately as broad as `_remove_partial`'s own OSError handling,
+        # not narrowed to FileNotFoundError: both of this function's callers
+        # are in export_clips' per-clip loop, which must not let one clip's
+        # filesystem hiccup (PermissionError, a stale network-mount handle,
+        # ...) abort the whole batch. A real problem at this path still gets
+        # surfaced with full context — the ffmpeg call that follows reports
+        # its own failure independently (returncode + stderr, see below).
         return None
     return (st.st_mtime_ns, st.st_size)
 
@@ -45,9 +59,12 @@ def _remove_partial(out_file: Path, before) -> None:
 
     try:
         out_file.unlink(missing_ok=True)
-    except OSError:
+    except OSError as exc:
         # Cleanup is best-effort; losing it must not abort the remaining clips.
-        pass
+        # Still named and printed, like every other failure path in this
+        # function — silently leaving a corrupt partial mp4 behind is exactly
+        # the failure mode this function exists to prevent.
+        print(f"  ⚠️  Could not remove partial clip {out_file.name}: {exc}")
 
 
 def export_clips(
