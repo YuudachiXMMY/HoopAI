@@ -45,9 +45,12 @@ def _remove_partial(out_file: Path, before) -> None:
 
     try:
         out_file.unlink(missing_ok=True)
-    except OSError:
+    except OSError as exc:
         # Cleanup is best-effort; losing it must not abort the remaining clips.
-        pass
+        # Still named and printed, like every other failure path in this
+        # function — silently leaving a corrupt partial mp4 behind is exactly
+        # the failure mode this function exists to prevent.
+        print(f"  ⚠️  Could not remove partial clip {out_file.name}: {exc}")
 
 
 def export_clips(
