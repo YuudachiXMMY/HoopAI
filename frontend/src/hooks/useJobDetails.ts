@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { getApiError, getJobResult } from "../api"
 import type { JobResult } from "../types"
 
@@ -11,6 +11,10 @@ import type { JobResult } from "../types"
 // endpoint's placeholders.
 export function useJobDetails(jobs: JobResult[]) {
   const [detailsByJobId, setDetailsByJobId] = useState<Record<string, JobResult>>({})
+  // Mirrors detailsByJobId for the effect below to read without the effect
+  // depending on it — see the effect's own comment for why that dependency
+  // used to exist, and the busy-loop it caused.
+  const detailsRef = useRef(detailsByJobId)
   const [error, setError] = useState("")
 
   useEffect(() => {
@@ -21,7 +25,7 @@ export function useJobDetails(jobs: JobResult[]) {
     // moves on — otherwise clips/queue_position freeze at that snapshot
     // forever, even after the job actually finishes.
     const missing = needsDetail.filter((job) => {
-      const cached = detailsByJobId[job.job_id]
+      const cached = detailsRef.current[job.job_id]
       return !cached || (cached.status !== "done" && cached.status !== "error")
     })
     if (!missing.length) return
@@ -36,7 +40,9 @@ export function useJobDetails(jobs: JobResult[]) {
         (result): result is PromiseFulfilledResult<readonly [string, JobResult]> => result.status === "fulfilled",
       )
       if (fulfilled.length) {
-        setDetailsByJobId((current) => ({ ...current, ...Object.fromEntries(fulfilled.map((r) => r.value)) }))
+        const merged = { ...detailsRef.current, ...Object.fromEntries(fulfilled.map((r) => r.value)) }
+        detailsRef.current = merged
+        setDetailsByJobId(merged)
       }
 
       const rejected = results.filter(
@@ -57,7 +63,18 @@ export function useJobDetails(jobs: JobResult[]) {
     // of ids is unchanged, which is what makes this effect re-run and notice
     // a job's status (or a previously-rejected fetch) needs rechecking,
     // instead of permanently stalling after the first pass.
-  }, [jobs, detailsByJobId])
+    //
+    // detailsByJobId/detailsRef is deliberately NOT a dependency, even though
+    // the body reads it: a cached detail for a pending job is never
+    // "terminal", so depending on it meant this effect also re-ran the instant
+    // its own previous fetch landed — a busy loop with no gap at all, found by
+    // actually measuring request volume against a mocked backend in
+    // e2e/job-polling.spec.ts (thousands of requests in a few seconds for one
+    // pending job, not the 5s cadence useJobs documents). detailsRef exists
+    // so this effect can still read the latest cached value — updated inline
+    // above, right alongside the state it mirrors — without that read
+    // forcing a rerun.
+  }, [jobs])
 
   const enrichedJobs = jobs.map((job) => detailsByJobId[job.job_id] ?? job)
   return { jobs: enrichedJobs, error }
