@@ -158,10 +158,10 @@ export function OverviewView({
           {jobs.slice(0, 5).map((job, index) => (
             <div className="table-row" key={job.job_id}>
               <FootageThumbCell index={index} label={job.job_id.slice(0, 8)} />
-              <strong className="job-clips" data-label="Baskets">
+              <strong className="job-clips" data-label="Baskets" data-testid="job-baskets-count">
                 {job.status === "done" ? job.basket_count : "—"}
               </strong>
-              <strong className="job-clips" data-label="Clips">
+              <strong className="job-clips" data-label="Clips" data-testid="job-clips-count">
                 {job.status === "done" ? job.clips.length : "—"}
               </strong>
               <JobStatusPill job={job} />

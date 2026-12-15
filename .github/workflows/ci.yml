@@ -52,7 +52,10 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Was 10: downloading Chromium plus its OS-level deps for Playwright adds
+    # real time on top of npm ci/build, and a slow runner shouldn't turn into
+    # a flaky timeout rather than an honest pass/fail.
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
@@ -75,5 +78,18 @@ jobs:
       - name: Type-check
         run: npx tsc --noEmit
 
+      - name: Run unit tests
+        run: npm run test:unit
+
       - name: Build
         run: npm run build
+
+      # Chromium only: this suite exists to catch regressions in the one path
+      # every other feature sits behind (see e2e/critical-path.spec.ts's own
+      # header comment for what it does and does not cover), not to be a
+      # cross-browser compatibility matrix.
+      - name: Install Playwright's Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run E2E tests
+        run: npm run test:e2e
