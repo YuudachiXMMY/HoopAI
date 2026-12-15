@@ -30,7 +30,7 @@ Four pipeline stages, one-way data flow:
 ingest.frame_extractor.extract_frames(video, sample_every_n)
     → yield (frame_index, timestamp_seconds, frame)
 detect.basket_detector.BasketDetector.detect(frame)
-    → {"ball": det|None, "hoop": det|None, "frame_shape": (h, w)}
+    → {"ball": det|None, "hoop": det|None, "hoops": [det, ...], "frame_shape": (h, w)}
 events.scoring_event.ScoringEventDetector.update(frame_index, timestamp, detection)
     → ScoringEvent | None   (on a hit it is also appended to .events)
 clips.clip_exporter.export_clips(video, events, output_dir, pre_roll, post_roll, timeout)
@@ -68,6 +68,8 @@ yolo detect predict model=data/models/basketball.pt source=<video> conf=0.35
 # Dataset prep utilities (sample frames for labeling, merge labeled batches)
 python scripts/extract_frames.py --help
 python scripts/build_dataset.py --help
+# Export the local Label Studio project as YOLO (run with Label Studio's own Python)
+SENTRY_DSN= ~/.local/share/uv/tools/label-studio/bin/python scripts/export_labelstudio.py --help
 ```
 
 ## Pitfalls
@@ -87,8 +89,11 @@ python scripts/build_dataset.py --help
    Tuning the false-positive rate requires a source change.
 
 4. **Scoring requires ball and hoop visible in the same frame** — `ScoringEventDetector.update` returns
-   immediately if either is `None`. No events are produced for any stretch where the hoop is occluded or
-   out of frame.
+   immediately if there is no ball or no hoop. No events are produced for any stretch where the hoop is
+   occluded or out of frame. When several hoops are in view (`"hoops"`, most confident first; `"hoop"` is
+   just `hoops[0]`), the ball counts if it is inside **any** of them — the game hoop is often not the most
+   confident one. That also means a ball dropping past a side hoop in the picture can score; picking out
+   the game hoops is the open part of issue 15.
 
 5. **`data=` must be an absolute path when training** — all four YAML files write `train: train/images`
    and set no `path:`, so the dataset root is taken from the parent directory of the `data=` argument.

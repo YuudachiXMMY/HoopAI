@@ -95,3 +95,49 @@ def test_cooldown_suppresses_prior_frames_until_exact_boundary():
     assert event is detector.events[0]
     assert event.timestamp_seconds == 3.0
     assert len(detector.events) == 1
+
+
+# Issue 15: with side hoops in view, the most confident hoop is often not the
+# one being played on (IMG_5314: game hoop 0.82, side hoops 0.84 and 0.89).
+
+SIDE_HOOP = {"box": [400, 40, 420, 60], "confidence": 0.89}
+GAME_HOOP = {"box": [40, 40, 60, 60], "confidence": 0.82}
+
+
+def with_hoops(y, hoops):
+    return {
+        "ball": {"center": (50, y), "confidence": 0.86},
+        "hoop": hoops[0] if hoops else None,
+        "hoops": hoops,
+    }
+
+
+def test_basket_in_a_less_confident_hoop_still_counts():
+    detector = ScoringEventDetector()
+    hoops = [SIDE_HOOP, GAME_HOOP]  # most confident first, as the detector returns them
+    events = [detector.update(i, i * 0.1, with_hoops(y, hoops))
+              for i, y in enumerate((35, 40, 45, 50))]
+    assert events[-1] is not None
+    assert len(detector.events) == 1
+
+
+def test_ball_outside_every_hoop_does_not_count():
+    detector = ScoringEventDetector()
+    far = {"box": [300, 300, 320, 320], "confidence": 0.9}
+    for i, y in enumerate((35, 40, 45, 50)):
+        assert detector.update(i, i * 0.1, with_hoops(y, [SIDE_HOOP, far])) is None
+
+
+def test_empty_hoop_list_does_not_count():
+    detector = ScoringEventDetector()
+    for i, y in enumerate((35, 40, 45, 50)):
+        assert detector.update(i, i * 0.1, with_hoops(y, [])) is None
+
+
+def test_hoops_list_takes_precedence_over_single_hoop():
+    # "hoop" alone would score here; "hoops" says the ball is in no hoop.
+    detector = ScoringEventDetector()
+    for i, y in enumerate((35, 40, 45, 50)):
+        d = with_hoops(y, [SIDE_HOOP])
+        d["hoop"] = GAME_HOOP
+        assert detector.update(i, i * 0.1, d) is None

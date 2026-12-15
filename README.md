@@ -121,7 +121,7 @@ are detected. See [RUNBOOK](docs/RUNBOOK.md) for preflight and training details.
 | `BALL_CLASS` | `= ModelClass.BALL` | Class ID of `basketball` (an `IntEnum` member, directly comparable with `int`) |
 | `HOOP_CLASS` | `= ModelClass.HOOP` | Class ID of `hoop` |
 | `BasketDetector.__init__` | `(model_path: str = "data/models/basketball.pt", confidence: float = 0.35, expected_sha256: Optional[str] = None)` | Loads the YOLO weights. When `expected_sha256` is not `None` the file is verified before loading; a mismatch or a blank string raises `ValueError` |
-| `BasketDetector.detect` | `(frame: np.ndarray) -> dict` | Returns `{"ball": det \| None, "hoop": det \| None, "frame_shape": (h, w)}`, where `det` is `{"box": [x1,y1,x2,y2], "confidence": float, "center": (cx, cy)}` |
+| `BasketDetector.detect` | `(frame: np.ndarray) -> dict` | Returns `{"ball": det \| None, "hoop": det \| None, "hoops": [det, ...], "frame_shape": (h, w)}` (`hoops` = every hoop, most confident first; `hoop` = `hoops[0]` or `None`), where `det` is `{"box": [x1,y1,x2,y2], "confidence": float, "center": (cx, cy)}` |
 
 ### `events/scoring_event.py`
 
