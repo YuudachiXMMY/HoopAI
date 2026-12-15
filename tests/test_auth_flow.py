@@ -14,6 +14,29 @@ def test_signup_then_login(client):
     assert login.json()["token"]
 
 
+def test_signup_without_outbound_email_allows_later_login(client, monkeypatch):
+    from backend import config
+
+    monkeypatch.setattr(config, "EMAIL_ENABLED", False)
+    body = {"email": "local@example.com", "password": "correct-horse"}
+
+    signup = client.post("/auth/signup", json=body)
+    assert signup.status_code == 201
+    assert client.post("/auth/login", json=body).status_code == 200
+
+
+def test_signup_with_outbound_email_still_requires_verification(client, monkeypatch):
+    from backend import config
+
+    monkeypatch.setattr(config, "EMAIL_ENABLED", True)
+    body = {"email": "verify@example.com", "password": "correct-horse"}
+
+    signup = client.post("/auth/signup", json=body)
+    assert signup.status_code == 201
+    login = client.post("/auth/login", json=body)
+    assert login.status_code == 403
+
+
 def test_email_is_matched_case_insensitively(client):
     client.post("/auth/signup", json={"email": "Alice@Example.COM", "password": "correct-horse"})
     assert client.post(

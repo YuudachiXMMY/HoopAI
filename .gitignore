@@ -18,6 +18,9 @@ ENV/
 
 # Test / lint / type caches
 .pytest_cache/
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
 .mypy_cache/
 .ruff_cache/
 .coverage
@@ -110,6 +113,9 @@ data/**
 !.codex/prompts/
 !.codex/prompts/**
 .claude/worktrees/
+
+# ---- Frontend (Node) ----
+node_modules/
 
 # ---- Backend runtime state ----
 # The API database was committed once (empty, but it is state, and in a

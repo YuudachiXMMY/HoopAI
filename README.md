@@ -4,7 +4,16 @@ Automatically find the scoring moments in a basketball video and cut out highlig
 
 The pipeline is built on a custom-trained YOLOv8 two-class detection model (`basketball` / `hoop`). Scoring detection does not depend on a fixed camera position: it uses the detected hoop location directly and checks whether the ball center enters the hoop region while moving downward, so it also works when the camera angle changes.
 
-## Pipeline
+## Use HoopAI
+
+The primary way to use HoopAI is through its account-based API: create an account,
+upload a video, poll the job status, and download your clips. Start with the
+[Student Guide](docs/STUDENT_GUIDE.md), or explore the hosted interactive API at
+[https://hoopai.ithacateens.com/docs](https://hoopai.ithacateens.com/docs).
+The hosted service owns authentication and job processing; you do not need to
+install this repository to use it.
+
+## Pipeline implementation
 
 ```
 video file
@@ -21,9 +30,9 @@ video file
                                                    highlight mp4 clips
 ```
 
-> **Current status: there is no unified entry point.** The repository contains only the four modules
-> above — no `main.py`, no CLI, no tests. To run the whole pipeline you have to wire the four steps
-> together yourself as shown in [Usage](#usage) below, or write a new entry script.
+The service's background worker uses this pipeline to process uploaded jobs.
+For local development, the repository also provides the secondary CLI described
+in [Local pipeline CLI](#local-pipeline-cli) below.
 
 ## Environment setup
 
@@ -64,36 +73,22 @@ repository — supply them locally or retrain, see [docs/RUNBOOK.md](docs/RUNBOO
 > `BasketDetector(expected_sha256=...)` — see
 > [RUNBOOK · Trust boundary for weight files](docs/RUNBOOK.md#trust-boundary-for-weight-files).
 
-## Usage
+## Local pipeline CLI
 
-For now the four modules have to be wired together by hand:
+This local/development workflow is separate from the account-based hosted
+product. From the repository root, with dependencies and the local weights file
+available, run:
 
-```python
-from ingest.frame_extractor import extract_frames
-from detect.basket_detector import BasketDetector
-from events.scoring_event import ScoringEventDetector
-from clips.clip_exporter import export_clips
-
-video = "data/samples/IMG_2362 2.MOV"
-
-detector = BasketDetector(model_path="data/models/basketball.pt", confidence=0.35)
-scorer = ScoringEventDetector(cooldown_seconds=3.0, min_downward_frames=3)
-
-for frame_idx, timestamp, frame in extract_frames(video, sample_every_n=1):
-    detection = detector.detect(frame)
-    event = scorer.update(frame_idx, timestamp, detection)
-    if event:
-        print(f"Basket @ {event.timestamp_seconds:.1f}s (conf={event.confidence:.2f})")
-
-paths = export_clips(
-    video,
-    scorer.events,
-    output_dir="output/clips",
-    pre_roll=4.0,
-    post_roll=2.0,
-)
-print(f"Exported {len(paths)} clips")
+```bash
+python hoopal.py --input /path/to/game.mp4 --output output/clips
 ```
+
+`--input` is required and must name an existing decodable video; `--output`
+defaults to `highlights`. The CLI also requires FFmpeg and YOLO weights at
+`data/models/basketball.pt` by default (or provide `--model`). It scans frames,
+then exports one MP4 per detected scoring event, named
+`{video}_basket_{index}_t{timestamp}s.mp4`; no clips are written if no events
+are detected. See [RUNBOOK](docs/RUNBOOK.md) for preflight and training details.
 
 ### Tuning parameters
 
@@ -102,7 +97,7 @@ print(f"Exported {len(paths)} clips")
 | `extract_frames(sample_every_n=)` | `1` | Frame sampling stride. Raising it speeds things up but thins out the downward trajectory — `ScoringEventDetector`'s `min_downward_frames` counts **sampled frames**, so when you raise `sample_every_n` you must lower `min_downward_frames` accordingly or baskets will be missed |
 | `BasketDetector(confidence=)` | `0.35` | Detection confidence threshold. Boxes below it are discarded; only the single highest-confidence ball and hoop are kept per frame |
 | `ScoringEventDetector(cooldown_seconds=)` | `3.0` | Minimum interval between two scoring events, used to suppress counting the same basket twice |
-| `ScoringEventDetector(min_downward_frames=)` | `3` | Number of consecutive descending frames required to decide the ball "is falling" |
+| `ScoringEventDetector(min_downward_frames=)` | `3` (class default) / `2` (`hoopal.py --min-downward-frames`, and `backend/config.py`'s `HOOPAI_MIN_DOWNWARD_FRAMES`) | Number of consecutive descending frames required to decide the ball "is falling". `hoopal.py` and the backend always pass an explicit value, so the class's own bare default is only reached by constructing `ScoringEventDetector()` directly |
 | `_box_overlap(margin=)` | `1.4` | Scale factor applied to the hoop decision region (hardcoded, not a constructor parameter). Raising it is more permissive but will count rim-outs as baskets |
 | `export_clips(pre_roll=, post_roll=)` | `4.0` / `2.0` | Seconds cut before and after the event timestamp. When a basket happens within the first `pre_roll` seconds the start clamps to 0 and the clip is correspondingly shorter, while still keeping `post_roll` seconds after the event |
 | `export_clips(timeout=)` | `120.0` | Wall-clock budget in seconds for a single ffmpeg call. A timeout counts as a failure: the clip is skipped, the half-written file is deleted, and the next clip is cut. Raise it for very large pre/post rolls or slow storage |
@@ -126,7 +121,7 @@ print(f"Exported {len(paths)} clips")
 | `BALL_CLASS` | `= ModelClass.BALL` | Class ID of `basketball` (an `IntEnum` member, directly comparable with `int`) |
 | `HOOP_CLASS` | `= ModelClass.HOOP` | Class ID of `hoop` |
 | `BasketDetector.__init__` | `(model_path: str = "data/models/basketball.pt", confidence: float = 0.35, expected_sha256: Optional[str] = None)` | Loads the YOLO weights. When `expected_sha256` is not `None` the file is verified before loading; a mismatch or a blank string raises `ValueError` |
-| `BasketDetector.detect` | `(frame: np.ndarray) -> dict` | Returns `{"ball": det \| None, "hoop": det \| None, "frame_shape": (h, w)}`, where `det` is `{"box": [x1,y1,x2,y2], "confidence": float, "center": (cx, cy)}` |
+| `BasketDetector.detect` | `(frame: np.ndarray) -> dict` | Returns `{"ball": det \| None, "hoop": det \| None, "hoops": [det, ...], "frame_shape": (h, w)}` (`hoops` = every hoop, most confident first; `hoop` = `hoops[0]` or `None`), where `det` is `{"box": [x1,y1,x2,y2], "confidence": float, "center": (cx, cy)}` |
 
 ### `events/scoring_event.py`
 
@@ -172,3 +167,15 @@ by `.gitignore`; only the YAML files and the Roboflow metadata are kept):
 | `data/hoopal_dataset/` | `['Basketball', 'Hoop']` | [Roboflow Universe · yimings-workspace-vykdp/hoopai](https://universe.roboflow.com/yimings-workspace-vykdp/hoopai/dataset/dataset) (CC BY 4.0) |
 
 The class order is the same in both datasets, so `BALL_CLASS=0` / `HOOP_CLASS=1` holds for either.
+
+## License
+
+HoopAI is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
+
+This follows from the detection stack: [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) is
+AGPL-3.0, and HoopAI is offered as a network service (`backend/`). Under AGPL, anyone who uses a running
+deployment over the network must be able to get its complete source code — so any deployment should link
+to this repository. Going closed-source would require an Ultralytics Enterprise license or replacing the
+detector (only `detect/basket_detector.py` depends on Ultralytics).
+
+The training datasets are CC BY 4.0 and require attribution; see [Datasets](#datasets).

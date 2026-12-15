@@ -1,0 +1,52 @@
+HoopAI — codemap generation report
+Generated: 2026-12-05
+
+STATUS: first generation. No prior docs/CODEMAPS/ existed, so this is a
+baseline, not a diff — nothing to compare against, no >30% threshold check
+was applicable.
+
+Files added (docs/CODEMAPS/):
+  architecture.md
+  backend.md
+  frontend.md
+  data.md
+  dependencies.md
+
+Files removed: none.
+Files modified: none (baseline).
+
+Scan coverage: 27 .py files across backend/, ingest/, detect/, events/,
+clips/, hoopal.py, scripts/. tests/ read for route/behavior cross-checks
+only, not mapped as its own codemap.
+
+New dependencies detected (first time captured in codemap form):
+  pipeline : ultralytics, opencv-python, numpy, tqdm   (requirements.txt)
+  backend  : fastapi, uvicorn, python-multipart, pydantic[email],
+             PyJWT, argon2-cffi, httpx                  (requirements-api.txt)
+  external : Resend (email API), ffmpeg (CLI), SQLite (stdlib)
+
+Architecture findings worth flagging:
+  1. Root CLAUDE.md states "the pipeline has no entry script... running it
+     requires hand-written wiring code." This is now FALSE — hoopal.py
+     (repo root, 91 lines) is a real argparse CLI entry point, and
+     backend/jobs.py::_run_pipeline subprocesses exactly that file
+     (`python hoopal.py --input --output --model --sample`). Recommend
+     updating CLAUDE.md's "single most important thing" section, since it
+     is currently the first thing a reader is told and it is wrong.
+  2. No frontend exists in this repo; backend/ is a bare JSON API. Noted in
+     frontend.md rather than skipped, per the 5-file template.
+
+Staleness check (90+ day threshold, today = 2026-12-05):
+  README.md             last touched 2026-10-29 ( 37 days) — OK
+  docs/CONTRIBUTING.md  last touched 2026-10-15 ( 51 days) — OK
+  docs/RUNBOOK.md       last touched 2026-10-15 ( 51 days) — OK
+  docs/STUDENT_GUIDE.md last touched 2026-11-08 ( 27 days) — OK
+  CLAUDE.md             last touched 2026-11-08 ( 27 days) — OK, but see
+                        finding #1 above: recency doesn't imply accuracy.
+  No file exceeded the 90-day staleness threshold.
+
+Known pre-existing issue (not a codemap defect, carried over from
+CLAUDE.md): tests/test_auth_flow.py has 6 failing tests against commit
+e3399c7 (unverified-account 403 on /auth/login). Not re-verified here;
+flagged only so a future diff run doesn't mistake it for a regression this
+pass introduced.

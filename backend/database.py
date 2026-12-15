@@ -81,6 +81,48 @@ def init_db() -> None:
         # jobs accumulates.
         conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_user ON jobs(user_id, created_at DESC)")
 
+        # Merging several uploaded videos into one "game/event" groups their
+        # jobs under one id; a job with no group is its own standalone game.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS game_groups (
+                id TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            )
+            """
+        )
+
+        # Clips are discovered lazily from clips_dir (see
+        # backend/routers/video.py::_sync_clips) rather than written by the
+        # pipeline worker, which has no DB access of its own. This table is
+        # what makes a clip's display name — and a rename — durable across
+        # that re-discovery, instead of being re-derived from the filename
+        # every time.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS clips (
+                id TEXT PRIMARY KEY,
+                job_id TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (job_id) REFERENCES jobs(id),
+                UNIQUE (job_id, filename)
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_clips_job ON clips(job_id)")
+
+        # A job with no group_id is its own standalone game; same add-if-missing
+        # pattern as the users-table loop below, applied one table early so the
+        # column exists before anything queries it.
+        jobs_existing = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+        if "group_id" not in jobs_existing:
+            conn.execute("ALTER TABLE jobs ADD COLUMN group_id TEXT REFERENCES game_groups(id)")
+
         # A database created before the lockout columns existed still has to
         # work. Doing it here keeps init_db the single schema entry point
         # rather than introducing a migration tool for two columns.
@@ -90,15 +132,37 @@ def init_db() -> None:
                 token TEXT PRIMARY KEY,
                 user_id INTEGER NOT NULL,
                 expires_at REAL NOT NULL,
+                purpose TEXT NOT NULL DEFAULT 'signup',
+                new_email TEXT,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
             """
         )
 
         existing = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
-        if "failed_logins" not in existing:
-            conn.execute("ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0")
-        if "locked_until" not in existing:
-            conn.execute("ALTER TABLE users ADD COLUMN locked_until REAL")
-        if "verified" not in existing:
-            conn.execute("ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0")
+        for column, ddl in (
+            ("failed_logins", "ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0"),
+            ("locked_until", "ALTER TABLE users ADD COLUMN locked_until REAL"),
+            ("verified", "ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0"),
+            ("display_name", "ALTER TABLE users ADD COLUMN display_name TEXT"),
+            ("bio", "ALTER TABLE users ADD COLUMN bio TEXT"),
+            ("notify_analysis_complete", "ALTER TABLE users ADD COLUMN notify_analysis_complete INTEGER NOT NULL DEFAULT 1"),
+            ("notify_product_tips", "ALTER TABLE users ADD COLUMN notify_product_tips INTEGER NOT NULL DEFAULT 1"),
+            ("notify_auto_download", "ALTER TABLE users ADD COLUMN notify_auto_download INTEGER NOT NULL DEFAULT 0"),
+            ("private_by_default", "ALTER TABLE users ADD COLUMN private_by_default INTEGER NOT NULL DEFAULT 1"),
+            ("totp_secret", "ALTER TABLE users ADD COLUMN totp_secret TEXT"),
+            ("totp_enabled", "ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0"),
+            ("totp_verify_failures", "ALTER TABLE users ADD COLUMN totp_verify_failures INTEGER NOT NULL DEFAULT 0"),
+            ("totp_verify_locked_until", "ALTER TABLE users ADD COLUMN totp_verify_locked_until REAL"),
+        ):
+            if column not in existing:
+                conn.execute(ddl)
+
+        # Databases created before this file supported anything but signup
+        # verification still need the two new columns — same reasoning as the
+        # users-table loop above, just a second table.
+        vt_existing = {row["name"] for row in conn.execute("PRAGMA table_info(verification_tokens)")}
+        if "purpose" not in vt_existing:
+            conn.execute("ALTER TABLE verification_tokens ADD COLUMN purpose TEXT NOT NULL DEFAULT 'signup'")
+        if "new_email" not in vt_existing:
+            conn.execute("ALTER TABLE verification_tokens ADD COLUMN new_email TEXT")

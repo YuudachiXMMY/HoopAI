@@ -157,7 +157,9 @@ def test_an_uncompilable_origin_regex_stops_the_process():
     assert "HOOPAI_CORS_ORIGIN_REGEX" in result.stderr
 
 
-@pytest.mark.parametrize("name", ["JOB_WORKERS", "JOB_QUEUE_SIZE", "MAX_UPLOAD_BYTES"])
+@pytest.mark.parametrize(
+    "name", ["JOB_WORKERS", "JOB_QUEUE_SIZE", "MAX_UPLOAD_BYTES", "JOB_TIMEOUT_SECONDS"]
+)
 def test_the_host_protecting_limits_are_finite(name):
     from backend import config
 

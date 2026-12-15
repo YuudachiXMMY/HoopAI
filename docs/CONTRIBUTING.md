@@ -53,6 +53,7 @@ These are the commands that actually exist:
 | `yolo detect train data="$PWD/data/basketball_dataset/hoopai.yaml" model=yolov8n.pt epochs=20 imgsz=416 batch=4 device=cpu workers=0 patience=5 project="$PWD/data/models" name=basketball exist_ok=True` | Reproduce the model training (hyperparameters taken from the previous run's `args.yaml`). Run it from the repository root; both `data=` and `project=` must be absolute paths, otherwise the resolved locations vary by ultralytics version — rationale and measurements in the [RUNBOOK](RUNBOOK.md#dataset-yaml-paths). Output lands in `data/models/basketball/weights/` |
 | `yolo detect predict model=data/models/basketball.pt source=<video path> conf=0.35` | Run detection only, with annotated visual output and no scoring logic |
 | `ffmpeg -version` | Verify FFmpeg is available |
+| `python hoopal.py --input <video> --output <directory>` | Secondary local pipeline CLI; requires local model weights and FFmpeg (see [RUNBOOK](RUNBOOK.md#1-local-cli-secondary-development-workflow)) |
 
 <!-- END AUTO-GENERATED -->
 
@@ -82,17 +83,19 @@ reserves `.ruff_cache/`.
 
 ## Testing
 
-**There are currently no tests at all.** `.gitignore` already reserves the cache paths for `pytest` and
-coverage, but `pytest` is not in `requirements.txt`.
-
-Suggestions for when you add tests:
+The repository has a pytest suite under `tests/`. Install pytest if it is not
+already available in your development environment, then run:
 
 ```bash
 pip install pytest
-pytest                      # everything
-pytest tests/test_events.py # a single file
-pytest --cov=. --cov-report=term-missing
+python -m pytest             # all current tests
+python -m pytest tests/test_scoring_event.py
 ```
+
+Current modules cover authentication, authorization, configuration, CORS,
+email visibility, CLI behavior, scoring events, and upload safety. Scoring
+regression tests for `_box_overlap` and `ScoringEventDetector` are in
+`tests/test_scoring_event.py`.
 
 The best places to start (pure logic, no model or video needed, easiest to write):
 

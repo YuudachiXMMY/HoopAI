@@ -92,9 +92,8 @@ class BasketDetector:
         results = self.model(frame, verbose=False)[0]
 
         ball = None
-        hoop = None
         best_ball_conf = 0.0
-        best_hoop_conf = 0.0
+        hoops = []
 
         for box in results.boxes:
             cls = int(box.cls[0])
@@ -112,15 +111,20 @@ class BasketDetector:
             if cls == ModelClass.BALL and conf > best_ball_conf:
                 best_ball_conf = conf
                 ball = det
-            elif cls == ModelClass.HOOP and conf > best_hoop_conf:
-                best_hoop_conf = conf
-                hoop = det
+            elif cls == ModelClass.HOOP:
+                hoops.append(det)
 
+        # Every hoop, most confident first. A gym often has side hoops in view,
+        # and the most confident one is frequently not the one being played on,
+        # so scoring checks them all (issue 15). "hoop" stays as the single
+        # most confident one for callers that only want one.
+        hoops.sort(key=lambda d: d["confidence"], reverse=True)
         height, width = frame.shape[:2]
 
         return {
             "ball": ball,
-            "hoop": hoop,
+            "hoop": hoops[0] if hoops else None,
+            "hoops": hoops,
             # Native ints, not numpy integers: matches the explicit int() casts
             # in `det` above so the whole contract is plain Python.
             "frame_shape": (int(height), int(width)),

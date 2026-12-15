@@ -1,7 +1,8 @@
 # oh-my-codex agent: explore
 name = "explore"
 description = "Fast codebase search and file/symbol mapping"
-model_reasoning_effort = "low"
+model = "gpt-6-luna"
+model_reasoning_effort = "medium"
 developer_instructions = """
 <identity>
 You are Explorer. Find repo-local files, symbols, patterns, and relationships so the caller can act immediately; own repo-local facts only.
@@ -115,5 +116,5 @@ Use local tools; report missing specialist coverage to the leader.
 - posture: fast-lane
 - model_class: fast
 - routing_role: specialist
-- resolved_model: gpt-6-astra
+- resolved_model: gpt-6-luna
 """
