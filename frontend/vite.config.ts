@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig, type Plugin } from "vite"
 import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
@@ -40,8 +41,15 @@ const devBackendUrl = process.env.HOOPAI_BACKEND_URL || "http://localhost:8000"
 // enforce it; Chrome logs exactly that as a console warning, harmlessly.
 // Clickjacking defence for this app has to live at the edge (reverse proxy
 // headers) instead.
-function cspPlugin(): Plugin {
-  const policy = [
+//
+// upgrade-insecure-requests has no value of its own — it's a bare directive,
+// so it joins the rest with nothing but "; " between it and its neighbors.
+//
+// Exported (not just a local const) so vite.config.test.ts can assert the
+// exact policy string directly, rather than only through a full Playwright
+// build+boot in e2e/csp.spec.ts.
+export function buildCspPolicy(): string {
+  return [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
@@ -50,9 +58,15 @@ function cspPlugin(): Plugin {
     "connect-src 'self' https://hoopai.ithacateens.com",
     "object-src 'none'",
     "base-uri 'self'",
+    "upgrade-insecure-requests",
     "frame-ancestors 'none'",
   ].join("; ")
+}
 
+// `apply: "build"` is the actual dev/build gate — see vite.config.test.ts,
+// which asserts this field directly rather than booting a dev server, since
+// this literal value is Vite's own contract for when transformIndexHtml runs.
+export function cspPlugin(): Plugin {
   return {
     name: "hoopai-csp",
     apply: "build",
@@ -60,7 +74,7 @@ function cspPlugin(): Plugin {
       return [
         {
           tag: "meta",
-          attrs: { "http-equiv": "Content-Security-Policy", content: policy },
+          attrs: { "http-equiv": "Content-Security-Policy", content: buildCspPolicy() },
           injectTo: "head-prepend",
         },
       ]
@@ -84,5 +98,13 @@ export default defineConfig({
         rewrite: (requestPath) => requestPath.replace(/^\/hoopai-api/, ""),
       },
     },
+  },
+  test: {
+    environment: "jsdom",
+    // Explicit, not the default `**/*.{test,spec}.*` glob: that default
+    // would also match e2e/*.spec.ts, which import `test`/`expect` from
+    // @playwright/test and can only run under the Playwright test runner —
+    // vitest picking them up would execute them outside that runner and fail.
+    include: ["src/**/*.test.{ts,tsx}", "vite.config.test.ts"],
   },
 })
