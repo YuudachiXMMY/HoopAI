@@ -39,6 +39,11 @@ def _fake_yolo(boxes):
     return model
 
 
+# Shared by every TestDetect case except test_no_detections_returns_none_for_both,
+# which needs its own (50, 50, 3) shape to make its frame_shape assertion meaningful.
+_FRAME = np.zeros((100, 200, 3), dtype=np.uint8)
+
+
 class TestModelClass:
     def test_values_match_documented_data_yaml_order(self):
         """Pins the literal values, not just the routing that uses them.
@@ -129,7 +134,7 @@ class TestDetect:
         monkeypatch.setattr(basket_detector, "YOLO", lambda path: _fake_yolo(boxes))
 
         detector = BasketDetector(model_path="ignored.pt")
-        result = detector.detect(np.zeros((100, 200, 3), dtype=np.uint8))
+        result = detector.detect(_FRAME)
 
         assert result["ball"]["confidence"] == pytest.approx(0.9)
         assert result["hoop"]["confidence"] == pytest.approx(0.6)
@@ -139,7 +144,7 @@ class TestDetect:
         monkeypatch.setattr(basket_detector, "YOLO", lambda path: _fake_yolo(boxes))
 
         detector = BasketDetector(model_path="ignored.pt", confidence=0.35)
-        result = detector.detect(np.zeros((100, 200, 3), dtype=np.uint8))
+        result = detector.detect(_FRAME)
 
         assert result["ball"] is None
 
@@ -152,7 +157,7 @@ class TestDetect:
         monkeypatch.setattr(basket_detector, "YOLO", lambda path: _fake_yolo(boxes))
 
         detector = BasketDetector(model_path="ignored.pt")  # confidence not passed
-        result = detector.detect(np.zeros((100, 200, 3), dtype=np.uint8))
+        result = detector.detect(_FRAME)
 
         assert result["ball"] is None
 
@@ -169,7 +174,7 @@ class TestDetect:
         monkeypatch.setattr(basket_detector, "YOLO", lambda path: _fake_yolo(boxes))
 
         detector = BasketDetector(model_path="ignored.pt")
-        result = detector.detect(np.zeros((100, 200, 3), dtype=np.uint8))
+        result = detector.detect(_FRAME)
 
         ball = result["ball"]
         assert all(isinstance(v, int) for v in ball["box"])

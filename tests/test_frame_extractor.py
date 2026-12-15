@@ -62,16 +62,22 @@ def _fake_capture(
     return cap
 
 
-def test_sample_every_n_below_one_raises_before_any_iteration(tmp_path, monkeypatch):
+@pytest.fixture
+def video_path(tmp_path):
+    """A touched-but-empty video file: every test here mocks cv2.VideoCapture,
+    so only the path needs to exist, not real video content."""
     video = tmp_path / "clip.mp4"
     video.touch()
+    return video
 
+
+def test_sample_every_n_below_one_raises_before_any_iteration(video_path):
     # No cv2.VideoCapture patch at all: if this raised lazily inside the
     # generator body instead of eagerly, the call below would return a
     # generator object rather than raising, and this assertion would never
     # see the real failure mode (ZeroDivisionError / silent negative step).
     with pytest.raises(ValueError, match="sample_every_n must be >= 1"):
-        frame_extractor.extract_frames(str(video), sample_every_n=0)
+        frame_extractor.extract_frames(str(video_path), sample_every_n=0)
 
 
 def test_missing_video_raises_file_not_found(tmp_path):
@@ -81,56 +87,44 @@ def test_missing_video_raises_file_not_found(tmp_path):
         frame_extractor.extract_frames(str(missing))
 
 
-def test_unopenable_video_raises_runtime_error_and_releases(tmp_path, monkeypatch):
-    video = tmp_path / "clip.mp4"
-    video.touch()
-
+def test_unopenable_video_raises_runtime_error_and_releases(video_path, monkeypatch):
     cap = _fake_capture(opened=False, fps=30.0, frame_count=0, frames=[])
     monkeypatch.setattr(frame_extractor.cv2, "VideoCapture", lambda path: cap)
 
     with pytest.raises(RuntimeError, match="Could not open video"):
-        frame_extractor.extract_frames(str(video))
+        frame_extractor.extract_frames(str(video_path))
 
     cap.release.assert_called_once()
 
 
-def test_zero_fps_raises_runtime_error_and_releases(tmp_path, monkeypatch):
-    video = tmp_path / "clip.mp4"
-    video.touch()
-
+def test_zero_fps_raises_runtime_error_and_releases(video_path, monkeypatch):
     cap = _fake_capture(opened=True, fps=0.0, frame_count=10, frames=[])
     monkeypatch.setattr(frame_extractor.cv2, "VideoCapture", lambda path: cap)
 
     with pytest.raises(RuntimeError, match="unusable fps"):
-        frame_extractor.extract_frames(str(video))
+        frame_extractor.extract_frames(str(video_path))
 
     cap.release.assert_called_once()
 
 
-def test_samples_every_nth_frame_with_correct_timestamps(tmp_path, monkeypatch):
-    video = tmp_path / "clip.mp4"
-    video.touch()
-
+def test_samples_every_nth_frame_with_correct_timestamps(video_path, monkeypatch):
     frames = [np.zeros((2, 2, 3), dtype=np.uint8) for _ in range(6)]
     cap = _fake_capture(opened=True, fps=10.0, frame_count=len(frames), frames=frames)
     monkeypatch.setattr(frame_extractor.cv2, "VideoCapture", lambda path: cap)
 
-    results = list(frame_extractor.extract_frames(str(video), sample_every_n=2))
+    results = list(frame_extractor.extract_frames(str(video_path), sample_every_n=2))
 
     assert [r[0] for r in results] == [0, 2, 4]
     assert [r[1] for r in results] == pytest.approx([0.0, 0.2, 0.4])
     cap.release.assert_called_once()
 
 
-def test_breaking_out_of_iteration_still_releases_capture(tmp_path, monkeypatch):
-    video = tmp_path / "clip.mp4"
-    video.touch()
-
+def test_breaking_out_of_iteration_still_releases_capture(video_path, monkeypatch):
     frames = [np.zeros((2, 2, 3), dtype=np.uint8) for _ in range(5)]
     cap = _fake_capture(opened=True, fps=5.0, frame_count=len(frames), frames=frames)
     monkeypatch.setattr(frame_extractor.cv2, "VideoCapture", lambda path: cap)
 
-    gen = frame_extractor.extract_frames(str(video), sample_every_n=1)
+    gen = frame_extractor.extract_frames(str(video_path), sample_every_n=1)
     next(gen)
     gen.close()
 
