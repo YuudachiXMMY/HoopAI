@@ -23,6 +23,12 @@ def _fingerprint(out_file: Path):
     try:
         st = out_file.stat()
     except OSError:
+        # Silent by design, unlike _remove_partial's except block below: this
+        # fires on every clip whose output file doesn't exist yet — the
+        # overwhelmingly common case here, not a failure — so logging it would
+        # spam the console on every normal export. _remove_partial's unlink()
+        # only runs after this same check just confirmed the file exists, so
+        # an OSError there is a genuine, rare failure worth naming.
         return None
     return (st.st_mtime_ns, st.st_size)
 
