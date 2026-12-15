@@ -167,7 +167,12 @@ class TestDetect:
         detector = BasketDetector(model_path="ignored.pt")
         result = detector.detect(np.zeros((50, 50, 3), dtype=np.uint8))
 
-        assert result == {"ball": None, "hoop": None, "frame_shape": (50, 50)}
+        assert result == {
+            "ball": None,
+            "hoop": None,
+            "hoops": [],
+            "frame_shape": (50, 50),
+        }
 
     def test_detection_fields_are_plain_python_ints_not_numpy(self, monkeypatch):
         boxes = [_fake_box(ModelClass.BALL, 0.8, xyxy=(1.4, 2.6, 11.4, 12.6))]
