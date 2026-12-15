@@ -21,8 +21,20 @@ import pytest
 from ingest import frame_extractor
 
 
-def _fake_capture(*, opened: bool, fps: float, frame_count: int, frames: list[np.ndarray]):
-    """A cv2.VideoCapture stand-in good enough for extract_frames' needs."""
+def _fake_capture(
+    *,
+    opened: bool,
+    fps: float,
+    frame_count: int,
+    frames: list[np.ndarray],
+    width: int | None = None,
+    height: int | None = None,
+):
+    """A cv2.VideoCapture stand-in good enough for extract_frames' and
+    get_video_info's needs. width/height default to unset: extract_frames
+    never reads them, so leaving them None there still trips the
+    "unexpected prop" guard if that ever changes.
+    """
     cap = MagicMock()
     cap.isOpened.return_value = opened
 
@@ -31,6 +43,10 @@ def _fake_capture(*, opened: bool, fps: float, frame_count: int, frames: list[np
             return fps
         if prop == frame_extractor.cv2.CAP_PROP_FRAME_COUNT:
             return frame_count
+        if width is not None and prop == frame_extractor.cv2.CAP_PROP_FRAME_WIDTH:
+            return width
+        if height is not None and prop == frame_extractor.cv2.CAP_PROP_FRAME_HEIGHT:
+            return height
         raise AssertionError(f"unexpected cap.get() prop: {prop}")
 
     cap.get.side_effect = get
@@ -122,20 +138,9 @@ def test_breaking_out_of_iteration_still_releases_capture(tmp_path, monkeypatch)
 
 
 def test_get_video_info_returns_expected_fields(monkeypatch):
-    cap = _fake_capture(opened=True, fps=24.0, frame_count=240, frames=[])
-
-    def get(prop):
-        if prop == frame_extractor.cv2.CAP_PROP_FPS:
-            return 24.0
-        if prop == frame_extractor.cv2.CAP_PROP_FRAME_COUNT:
-            return 240
-        if prop == frame_extractor.cv2.CAP_PROP_FRAME_WIDTH:
-            return 1920
-        if prop == frame_extractor.cv2.CAP_PROP_FRAME_HEIGHT:
-            return 1080
-        raise AssertionError(f"unexpected prop {prop}")
-
-    cap.get.side_effect = get
+    cap = _fake_capture(
+        opened=True, fps=24.0, frame_count=240, frames=[], width=1920, height=1080
+    )
     monkeypatch.setattr(frame_extractor.cv2, "VideoCapture", lambda path: cap)
 
     info = frame_extractor.get_video_info("ignored.mp4")
@@ -151,20 +156,9 @@ def test_get_video_info_returns_expected_fields(monkeypatch):
 
 
 def test_get_video_info_tolerates_zero_fps(monkeypatch):
-    def get(prop):
-        if prop == frame_extractor.cv2.CAP_PROP_FPS:
-            return 0.0
-        if prop == frame_extractor.cv2.CAP_PROP_FRAME_COUNT:
-            return 100
-        if prop == frame_extractor.cv2.CAP_PROP_FRAME_WIDTH:
-            return 640
-        if prop == frame_extractor.cv2.CAP_PROP_FRAME_HEIGHT:
-            return 480
-        raise AssertionError(f"unexpected prop {prop}")
-
-    cap = MagicMock()
-    cap.isOpened.return_value = True
-    cap.get.side_effect = get
+    cap = _fake_capture(
+        opened=True, fps=0.0, frame_count=100, frames=[], width=640, height=480
+    )
     monkeypatch.setattr(frame_extractor.cv2, "VideoCapture", lambda path: cap)
 
     info = frame_extractor.get_video_info("ignored.mp4")

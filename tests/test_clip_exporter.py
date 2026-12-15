@@ -28,6 +28,20 @@ def ffmpeg_present(monkeypatch):
     monkeypatch.setattr(clip_exporter.shutil, "which", lambda name: "/usr/bin/ffmpeg")
 
 
+def _succeeding_run(captured: dict):
+    """A subprocess.run stand-in for a successful ffmpeg call: records the
+    argv and kwargs it was invoked with, and writes the output file so
+    existence checks and partial-cleanup logic see a real write."""
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
+        clip_exporter.Path(cmd[-1]).write_bytes(b"fake-mp4")
+        return _completed(0)
+
+    return fake_run
+
+
 class TestCheckFfmpeg:
     def test_missing_ffmpeg_raises_oserror(self, monkeypatch, tmp_path):
         monkeypatch.setattr(clip_exporter.shutil, "which", lambda name: None)
@@ -41,15 +55,7 @@ class TestCheckFfmpeg:
 class TestExportClips:
     def test_builds_expected_ffmpeg_argv_and_returns_path(self, monkeypatch, tmp_path):
         captured = {}
-
-        def fake_run(cmd, **kwargs):
-            captured["cmd"] = cmd
-            # Simulate ffmpeg actually writing the output file.
-            out_file = clip_exporter.Path(cmd[-1])
-            out_file.write_bytes(b"fake-mp4")
-            return _completed(0)
-
-        monkeypatch.setattr(clip_exporter.subprocess, "run", fake_run)
+        monkeypatch.setattr(clip_exporter.subprocess, "run", _succeeding_run(captured))
 
         event = _FakeEvent(timestamp_seconds=20.0, frame_index=42)
         result = clip_exporter.export_clips(
@@ -65,13 +71,7 @@ class TestExportClips:
 
     def test_pre_roll_clamps_start_to_zero_near_video_start(self, monkeypatch, tmp_path):
         captured = {}
-
-        def fake_run(cmd, **kwargs):
-            captured["cmd"] = cmd
-            clip_exporter.Path(cmd[-1]).write_bytes(b"fake-mp4")
-            return _completed(0)
-
-        monkeypatch.setattr(clip_exporter.subprocess, "run", fake_run)
+        monkeypatch.setattr(clip_exporter.subprocess, "run", _succeeding_run(captured))
 
         # 1s into the video with a 4s pre_roll: start must clamp to 0, and the
         # duration must stretch to cover the gap rather than staying pre+post.
@@ -83,6 +83,19 @@ class TestExportClips:
         cmd = captured["cmd"]
         assert cmd[cmd.index("-ss") + 1] == "0.0"
         assert cmd[cmd.index("-t") + 1] == "3.0"  # (1 + 2) - 0
+
+    def test_forwards_timeout_to_subprocess_run(self, monkeypatch, tmp_path):
+        """A regression guard for the per-call timeout wiring: a wedged ffmpeg
+        with no timeout forwarded would hang the whole batch forever (see
+        export_clips' docstring)."""
+        captured = {}
+        monkeypatch.setattr(clip_exporter.subprocess, "run", _succeeding_run(captured))
+
+        clip_exporter.export_clips(
+            "input.mp4", [_FakeEvent(5.0)], str(tmp_path / "out"), timeout=37.0
+        )
+
+        assert captured["kwargs"]["timeout"] == 37.0
 
     def test_timeout_marks_event_failed_removes_partial_and_continues(self, monkeypatch, tmp_path):
         out_dir = tmp_path / "out"

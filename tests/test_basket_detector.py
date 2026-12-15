@@ -39,6 +39,22 @@ def _fake_yolo(boxes):
     return model
 
 
+class TestModelClass:
+    def test_values_match_documented_data_yaml_order(self):
+        """Pins the literal values, not just the routing that uses them.
+
+        ModelClass mirrors an external artifact (names order in data.yaml:
+        ['basketball', 'hoop'], see the class docstring). TestDetect below
+        builds its fixtures from the enum members themselves, so it would
+        stay green even if BALL and HOOP were silently swapped — only a
+        literal-value assertion like this one catches that regression
+        (CLAUDE.md pitfall #1: a swap makes the pipeline emit zero events
+        without erroring).
+        """
+        assert ModelClass.BALL == 0
+        assert ModelClass.HOOP == 1
+
+
 class TestVerifySha256:
     def test_matching_checksum_passes(self, tmp_path):
         weights = tmp_path / "model.pt"
