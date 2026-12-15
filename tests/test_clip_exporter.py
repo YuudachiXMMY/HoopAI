@@ -9,18 +9,26 @@ throughout — no real ffmpeg binary or video file is touched.
 from __future__ import annotations
 
 import subprocess
-from dataclasses import dataclass
 
 import pytest
 
 from clips import clip_exporter
+from events.scoring_event import ScoringEvent
 from tests.conftest import fake_completed_process as _completed
 
 
-@dataclass
-class _FakeEvent:
-    timestamp_seconds: float
-    frame_index: int = 0
+def _make_event(timestamp_seconds: float, frame_index: int = 0) -> ScoringEvent:
+    """A real ScoringEvent, not a duck-typed stand-in: a field rename on the
+    real dataclass breaks this suite the same way it breaks
+    test_scoring_event.py, instead of a `_FakeEvent` that quietly keeps the
+    old shape working here while the real integration is broken.
+    """
+    return ScoringEvent(
+        frame_index=frame_index,
+        timestamp_seconds=timestamp_seconds,
+        confidence=1.0,
+        ball_center=(0, 0),
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -48,7 +56,7 @@ class TestCheckFfmpeg:
 
         with pytest.raises(OSError, match="ffmpeg not found"):
             clip_exporter.export_clips(
-                "video.mp4", [_FakeEvent(10.0)], str(tmp_path / "out")
+                "video.mp4", [_make_event(10.0)], str(tmp_path / "out")
             )
 
 
@@ -57,7 +65,7 @@ class TestExportClips:
         captured = {}
         monkeypatch.setattr(clip_exporter.subprocess, "run", _succeeding_run(captured))
 
-        event = _FakeEvent(timestamp_seconds=20.0, frame_index=42)
+        event = _make_event(timestamp_seconds=20.0, frame_index=42)
         result = clip_exporter.export_clips(
             "input.mp4", [event], str(tmp_path / "out"), pre_roll=4.0, post_roll=2.0
         )
@@ -75,7 +83,7 @@ class TestExportClips:
 
         # 1s into the video with a 4s pre_roll: start must clamp to 0, and the
         # duration must stretch to cover the gap rather than staying pre+post.
-        event = _FakeEvent(timestamp_seconds=1.0)
+        event = _make_event(timestamp_seconds=1.0)
         clip_exporter.export_clips(
             "input.mp4", [event], str(tmp_path / "out"), pre_roll=4.0, post_roll=2.0
         )
@@ -92,7 +100,7 @@ class TestExportClips:
         monkeypatch.setattr(clip_exporter.subprocess, "run", _succeeding_run(captured))
 
         clip_exporter.export_clips(
-            "input.mp4", [_FakeEvent(5.0)], str(tmp_path / "out"), timeout=37.0
+            "input.mp4", [_make_event(5.0)], str(tmp_path / "out"), timeout=37.0
         )
 
         assert captured["kwargs"]["timeout"] == 37.0
@@ -112,7 +120,7 @@ class TestExportClips:
 
         monkeypatch.setattr(clip_exporter.subprocess, "run", fake_run)
 
-        events = [_FakeEvent(5.0), _FakeEvent(50.0)]
+        events = [_make_event(5.0), _make_event(50.0)]
         result = clip_exporter.export_clips("input.mp4", events, str(out_dir))
 
         assert len(result) == 1  # only the second clip succeeded
@@ -136,7 +144,7 @@ class TestExportClips:
 
         monkeypatch.setattr(clip_exporter.subprocess, "run", fake_run)
 
-        events = [_FakeEvent(5.0), _FakeEvent(50.0)]
+        events = [_make_event(5.0), _make_event(50.0)]
         result = clip_exporter.export_clips("input.mp4", events, str(out_dir))
 
         assert len(result) == 1
@@ -157,7 +165,7 @@ class TestExportClips:
 
         monkeypatch.setattr(clip_exporter.subprocess, "run", fake_run)
 
-        result = clip_exporter.export_clips("input.mp4", [_FakeEvent(5.0)], str(out_dir))
+        result = clip_exporter.export_clips("input.mp4", [_make_event(5.0)], str(out_dir))
 
         assert result == []
         assert existing.read_bytes() == b"already-there-from-a-prior-run"
