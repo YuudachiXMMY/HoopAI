@@ -81,6 +81,19 @@ class TestExportClips:
         assert cmd[cmd.index("-preset") + 1] == "fast"
         assert cmd[cmd.index("-c:a") + 1] == "aac"
 
+    def test_default_pre_and_post_roll_are_4_and_2_seconds(self, monkeypatch, tmp_path):
+        """Pins export_clips' own pre_roll/post_roll defaults on their own:
+        every other argv-asserting test above passes them explicitly, so none
+        of those would catch a changed default."""
+        captured = {}
+        monkeypatch.setattr(clip_exporter.subprocess, "run", _succeeding_run(captured))
+
+        clip_exporter.export_clips("input.mp4", [_make_event(20.0)], str(tmp_path / "out"))
+
+        cmd = captured["cmd"]
+        assert cmd[cmd.index("-ss") + 1] == "16.0"  # 20 - default pre_roll (4.0)
+        assert cmd[cmd.index("-t") + 1] == "6.0"    # (20 + default post_roll (2.0)) - 16
+
     def test_pre_roll_clamps_start_to_zero_near_video_start(self, monkeypatch, tmp_path):
         captured = {}
         monkeypatch.setattr(clip_exporter.subprocess, "run", _succeeding_run(captured))
@@ -200,3 +213,25 @@ class TestExportClips:
 
         assert result == []
         assert existing.read_bytes() == b"already-there-from-a-prior-run"
+
+    def test_remove_partial_unlink_failure_is_reported_not_swallowed(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        """Regression guard for commit b01ea65: _remove_partial's except block
+        must print the failure instead of swallowing it silently."""
+
+        def fake_run(cmd, **kwargs):
+            clip_exporter.Path(cmd[-1]).write_bytes(b"partial-garbage")
+            return _completed(returncode=1)
+
+        def failing_unlink(self, missing_ok=False):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(clip_exporter.subprocess, "run", fake_run)
+        monkeypatch.setattr(clip_exporter.Path, "unlink", failing_unlink)
+
+        clip_exporter.export_clips("input.mp4", [_make_event(5.0)], str(tmp_path / "out"))
+
+        printed = capsys.readouterr().out
+        assert "Could not remove partial clip" in printed
+        assert "disk full" in printed
