@@ -1,4 +1,6 @@
-import { test, expect, type Page, type Route } from "@playwright/test"
+import { test, expect, type Page } from "@playwright/test"
+import { fakeJwt, json } from "./fixtures"
+import type { ClipInfo, JobResult } from "../src/types"
 
 // Exercises the one path every other feature in this app sits behind:
 // login -> upload a video -> watch it finish processing -> download the
@@ -21,19 +23,7 @@ import { test, expect, type Page, type Route } from "@playwright/test"
 const API_ORIGIN = "https://hoopai.ithacateens.com"
 const EMAIL = "player@example.com"
 const JOB_ID = "11111111-1111-1111-1111-111111111111"
-const CLIP = { id: "clip-1", filename: "clip_01.mp4", display_name: "2026-12-15 09:00 #1", sequence: 1 }
-
-function fakeJwt(email: string): string {
-  // Mirrors backend.security.create_token's payload shape closely enough for
-  // src/api.ts's decodeJwtPayload (which never checks the signature — see its
-  // own comment on why that's not a trust boundary). The signature segment is
-  // deliberately garbage: nothing on the client ever verifies it.
-  const base64url = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url")
-  const header = base64url({ alg: "HS256", typ: "JWT" })
-  const now = Math.floor(Date.now() / 1000)
-  const payload = base64url({ sub: "1", email, iat: now, exp: now + 3600 })
-  return `${header}.${payload}.not-a-real-signature`
-}
+const CLIP: ClipInfo = { id: "clip-1", filename: "clip_01.mp4", display_name: "2026-12-15 09:00 #1", sequence: 1 }
 
 async function mockBackend(page: Page) {
   // Flips once, shortly after the upload fires — long enough that the first
@@ -48,7 +38,10 @@ async function mockBackend(page: Page) {
     }, 1500)
   }
 
-  const bareJob = () => ({
+  // Annotated against the real JobResult type (not a bare object literal) so
+  // a typo'd field name is a compile error here, rather than a silent mock
+  // that no longer matches what the real component expects.
+  const bareJob = (): JobResult => ({
     job_id: JOB_ID,
     status: jobDone ? "done" : "pending",
     basket_count: jobDone ? 3 : 0,
@@ -57,7 +50,7 @@ async function mockBackend(page: Page) {
     queue_position: null,
   })
 
-  const detailedJob = () => ({
+  const detailedJob = (): JobResult => ({
     job_id: JOB_ID,
     status: jobDone ? "done" : "pending",
     basket_count: jobDone ? 3 : 0,
@@ -65,9 +58,6 @@ async function mockBackend(page: Page) {
     error: null,
     queue_position: jobDone ? null : 1,
   })
-
-  const json = (route: Route, status: number, body: unknown) =>
-    route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
 
   await page.route(`${API_ORIGIN}/auth/login`, (route) => json(route, 200, { token: fakeJwt(EMAIL), email: EMAIL }))
 
@@ -113,8 +103,22 @@ test("login, upload a video, watch it finish, download the clip", async ({ page 
   await expect(page.getByText("Upload complete.")).toBeVisible()
 
   // The poll loop (useJobs, every 5s while a job is pending/processing) is
-  // what should carry this from 0 to 3 — nothing here forces a refetch.
-  await expect(page.locator(".overview-table .job-clips").first()).toHaveText("3", { timeout: 10_000 })
+  // what should carry this from 0 to done — nothing here forces a refetch.
+  //
+  // By test id, not `.overview-table .job-clips` — that class is shared by
+  // BOTH the Baskets and the Clips cell (see OverviewView.tsx). An earlier
+  // version of this test asserted ".job-clips.first()" (ambiguous between
+  // the two) toHaveText("3"): that passed, but only because `.first()`
+  // actually selected Baskets, which bareJob() alone sets to 3 from the LIST
+  // endpoint — it would have kept passing even if useJobDetails' own
+  // DETAIL-fetch enrichment were completely broken. Baskets and Clips are
+  // intentionally different numbers here (3 baskets, 1 exported clip
+  // covering them) specifically so a test that conflates the two cells can't
+  // accidentally pass for the wrong reason the way that one did.
+  await expect(page.getByTestId("job-baskets-count").first()).toHaveText("3", { timeout: 10_000 })
+  // This is the one that actually depends on useJobDetails: clips.length is
+  // 0 on every response until the detail fetch's own payload reports it.
+  await expect(page.getByTestId("job-clips-count").first()).toHaveText("1", { timeout: 10_000 })
 
   await page.getByRole("button", { name: "Highlights" }).click()
   await expect(page.getByText(CLIP.display_name)).toBeVisible()

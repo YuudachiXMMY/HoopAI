@@ -8,25 +8,36 @@ test("the built page carries a restrictive Content-Security-Policy", async ({ pa
   const content = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute("content")
   expect(content).toBeTruthy()
 
-  // The directives this app actually needs and nothing wider. Each assertion
-  // names the concrete thing it would catch regressing:
-  expect(content).toContain("default-src 'self'")
+  // Exact per-directive equality, not substring `toContain` — a `toContain`
+  // check on e.g. "script-src 'self'" would keep passing even if the real
+  // directive were widened to "script-src 'self' 'unsafe-inline'" (exactly
+  // the class of regression each comment below says it exists to catch),
+  // since that wider string still contains the narrower one as a substring.
+  const directives = Object.fromEntries(
+    content!.split(";").map((directive) => {
+      const [name, ...values] = directive.trim().split(/\s+/)
+      return [name, values.join(" ")]
+    }),
+  )
+
+  expect(directives["default-src"]).toBe("'self'")
   // No dangerouslySetInnerHTML and no inline <script> in the production
   // bundle — a regression here would mean something started inline-injecting
   // script, which is the exact class of bug CSP exists to contain.
-  expect(content).toContain("script-src 'self'")
+  expect(directives["script-src"]).toBe("'self'")
   // WelcomePage/OnboardingTour/PlansView use React's style={{...}}, which
-  // renders as a real `style` attribute, so style-src must tolerate it.
-  expect(content).toContain("'unsafe-inline'")
-  // Google Fonts: index.css's @import plus the actual font files.
-  expect(content).toContain("https://fonts.googleapis.com")
-  expect(content).toContain("https://fonts.gstatic.com")
-  // The only origin this app ever calls in production (src/api.ts).
-  expect(content).toContain("https://hoopai.ithacateens.com")
+  // renders as a real `style` attribute, so style-src must tolerate it, and
+  // Google Fonts needs both the stylesheet origin and the font-file origin.
+  expect(directives["style-src"]).toBe("'self' 'unsafe-inline' https://fonts.googleapis.com")
+  expect(directives["font-src"]).toBe("'self' https://fonts.gstatic.com")
   // WelcomePage.tsx's marketing photo.
-  expect(content).toContain("https://images.unsplash.com")
-  expect(content).toContain("object-src 'none'")
-  expect(content).toContain("frame-ancestors 'none'")
+  expect(directives["img-src"]).toBe("'self' https://images.unsplash.com")
+  // The only origin this app ever calls in production (src/api.ts).
+  expect(directives["connect-src"]).toBe("'self' https://hoopai.ithacateens.com")
+  expect(directives["object-src"]).toBe("'none'")
+  expect(directives["base-uri"]).toBe("'self'")
+  expect(directives).toHaveProperty("upgrade-insecure-requests")
+  expect(directives["frame-ancestors"]).toBe("'none'")
 })
 
 // Chrome logs this every time, because frame-ancestors genuinely cannot be
@@ -34,13 +45,16 @@ test("the built page carries a restrictive Content-Security-Policy", async ({ pa
 // response header instead. Expected and harmless; see the comment on
 // cspPlugin in vite.config.ts. Anything else logged here is a real
 // regression this test exists to catch.
-const EXPECTED_META_WARNING =
-  "The Content Security Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element."
+//
+// A regex, not an exact string: pinning the exact Chromium wording would
+// make this test fail on an unrelated Chromium copy change, reporting a
+// "new CSP violation" that is neither new nor a violation.
+const EXPECTED_META_WARNING = /frame-ancestors.*ignored.*<meta>/i
 
 test("the built page loads with no Content-Security-Policy violations", async ({ page }) => {
   const violations: string[] = []
   page.on("console", (msg) => {
-    if (msg.type() === "error" && /Content Security Policy/i.test(msg.text()) && msg.text() !== EXPECTED_META_WARNING) {
+    if (msg.type() === "error" && /Content Security Policy/i.test(msg.text()) && !EXPECTED_META_WARNING.test(msg.text())) {
       violations.push(msg.text())
     }
   })
