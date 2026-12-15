@@ -143,6 +143,19 @@ class TestDetect:
 
         assert result["ball"] is None
 
+    def test_default_confidence_threshold_is_0_35(self, monkeypatch):
+        """Pins the default on its own: test_boxes_below_confidence_threshold_are_dropped
+        above always passes confidence=0.35 explicitly, so it would stay green
+        even if the __init__ default itself changed.
+        """
+        boxes = [_fake_box(ModelClass.BALL, 0.3)]  # below 0.35, above 0.1
+        monkeypatch.setattr(basket_detector, "YOLO", lambda path: _fake_yolo(boxes))
+
+        detector = BasketDetector(model_path="ignored.pt")  # confidence not passed
+        result = detector.detect(np.zeros((100, 200, 3), dtype=np.uint8))
+
+        assert result["ball"] is None
+
     def test_no_detections_returns_none_for_both(self, monkeypatch):
         monkeypatch.setattr(basket_detector, "YOLO", lambda path: _fake_yolo([]))
 

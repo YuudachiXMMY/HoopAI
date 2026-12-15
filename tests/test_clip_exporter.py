@@ -76,6 +76,10 @@ class TestExportClips:
         assert cmd[cmd.index("-ss") + 1] == "16.0"  # 20 - 4
         assert cmd[cmd.index("-t") + 1] == "6.0"    # (20 + 2) - 16
         assert cmd[cmd.index("-i") + 1] == "input.mp4"
+        assert cmd[cmd.index("-c:v") + 1] == "libx264"
+        assert cmd[cmd.index("-crf") + 1] == "23"
+        assert cmd[cmd.index("-preset") + 1] == "fast"
+        assert cmd[cmd.index("-c:a") + 1] == "aac"
 
     def test_pre_roll_clamps_start_to_zero_near_video_start(self, monkeypatch, tmp_path):
         captured = {}
@@ -91,6 +95,33 @@ class TestExportClips:
         cmd = captured["cmd"]
         assert cmd[cmd.index("-ss") + 1] == "0.0"
         assert cmd[cmd.index("-t") + 1] == "3.0"  # (1 + 2) - 0
+
+    def test_output_filename_zero_pads_index_past_two_digits(self, monkeypatch, tmp_path):
+        """`{i:03d}` zero-pads to 3 digits; the cleanup tests below only ever
+        check a hardcoded '_001_' string, which would stay green even if this
+        padding broke for i >= 100."""
+        captured = {}
+        monkeypatch.setattr(clip_exporter.subprocess, "run", _succeeding_run(captured))
+
+        events = [_make_event(float(n)) for n in range(1, 101)]
+        result = clip_exporter.export_clips("input.mp4", events, str(tmp_path / "out"))
+
+        assert len(result) == 100
+        assert (tmp_path / "out" / "input_basket_100_t100.0s.mp4").exists()
+
+    def test_output_filename_uses_video_stem_not_full_path(self, monkeypatch, tmp_path):
+        """video_name is derived from Path(video_path).stem — this must strip
+        both the directory and the extension, including a filename with a
+        space (CLAUDE.md pitfall #7: real sample filenames contain spaces)."""
+        captured = {}
+        monkeypatch.setattr(clip_exporter.subprocess, "run", _succeeding_run(captured))
+
+        nested_video = tmp_path / "videos" / "game one.mp4"
+        clip_exporter.export_clips(
+            str(nested_video), [_make_event(5.0)], str(tmp_path / "out")
+        )
+
+        assert (tmp_path / "out" / "game one_basket_001_t5.0s.mp4").exists()
 
     def test_forwards_timeout_to_subprocess_run(self, monkeypatch, tmp_path):
         """A regression guard for the per-call timeout wiring: a wedged ffmpeg
