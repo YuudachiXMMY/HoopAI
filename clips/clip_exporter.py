@@ -29,6 +29,14 @@ def _fingerprint(out_file: Path):
         # spam the console on every normal export. _remove_partial's unlink()
         # only runs after this same check just confirmed the file exists, so
         # an OSError there is a genuine, rare failure worth naming.
+        #
+        # Deliberately as broad as `_remove_partial`'s own OSError handling,
+        # not narrowed to FileNotFoundError: both of this function's callers
+        # are in export_clips' per-clip loop, which must not let one clip's
+        # filesystem hiccup (PermissionError, a stale network-mount handle,
+        # ...) abort the whole batch. A real problem at this path still gets
+        # surfaced with full context — the ffmpeg call that follows reports
+        # its own failure independently (returncode + stderr, see below).
         return None
     return (st.st_mtime_ns, st.st_size)
 
