@@ -37,12 +37,15 @@ jobs:
       # Dockerfile: the default PyPI torch wheel bundles ~500MB of CUDA
       # runtime libraries this runner has no GPU to use, which would make
       # every CI run resolve and cache a dependency set nothing here needs.
+      # No --no-cache-dir: the setup-python `cache: pip` step above needs pip
+      # to actually populate ~/.cache/pip, or it has nothing to save and its
+      # post-job step errors out the whole job even when every test passed.
       - name: Install Python dependencies
         run: |
-          pip install --no-cache-dir \
+          pip install \
             --index-url https://download.pytorch.org/whl/cpu \
             torch torchvision
-          pip install --no-cache-dir -r requirements.txt -r requirements-api.txt pytest
+          pip install -r requirements.txt -r requirements-api.txt pytest
 
       - name: Run tests
         run: python -m pytest -q
